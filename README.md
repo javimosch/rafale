@@ -1,7 +1,9 @@
+<p align="center"><img src="docs/icon.svg" width="112" alt="rafale logo: a download arrow over a file cut into segments"></p>
+
 # rafale
 
 **aria2 for agents.** An agent-first, CLI-first download manager written in MFL ([machin](https://github.com/javimosch/machin)).
-One JSON object on stdout, progress on stderr, semantic exit codes, resumable and verified. Specs: https://cli-specs.intrane.fr
+One JSON object on stdout, progress on stderr, semantic exit codes, resumable and verified. Specs: https://cli-specs.intrane.fr · Site: https://javimosch.github.io/rafale/
 
 ```sh
 ./build.sh                                   # needs machin + a C compiler

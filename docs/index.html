@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="rafale: aria2 for agents, built in machin">
+<meta property="og:description" content="An agent-first download manager: JSON on stdout, semantic exit codes, resumable and verified. Throughput not yet benchmarked.">
+<meta property="og:url" content="https://javimosch.github.io/rafale/">
+<meta property="og:image" content="https://javimosch.github.io/rafale/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<title>rafale: aria2 for agents, built in machin</title>
+<meta name="description" content="An agent-first, CLI-first download manager built in machin: segmented, resumable, verified downloads with one JSON object on stdout and semantic exit codes.">
+<style>
+:root{--bg:#f7f4ee;--fg:#1a1c1e;--mut:#5a5f63;--card:#fffdf9;--line:#e3dccf;--acc:#b8461a;--acchi:#8f3412;--onacc:#fbf6ef;--tint:#f4e6dc;--warn:#8a4b0f;--warnbg:#fbf0e2;--term:#15181b;--termfg:#e3e6e8;--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1113;--fg:#eceae6;--mut:#a3a7aa;--card:#171a1d;--line:#2a2f34;--acc:#f4a259;--acchi:#ffc08a;--onacc:#2a1406;--tint:#2a1d14;--warn:#f4b27a;--warnbg:#24190f;--term:#0a0c0d}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16.5px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:900px;margin:0 auto;padding:0 20px}
+a{color:var(--acc);text-underline-offset:3px}
+a:hover{color:var(--acchi)}
+a:focus-visible,.btn:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+nav{border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:20px;min-height:60px;flex-wrap:wrap}
+nav a{text-decoration:none;font-size:.93rem;color:var(--mut)}
+nav .brand{display:flex;align-items:center;gap:10px;margin-right:auto;color:var(--fg);font:700 1.05rem var(--mono)}
+header{display:grid;grid-template-columns:1fr auto;gap:40px;align-items:center;padding:64px 0 36px}
+header img{width:184px;height:184px;filter:drop-shadow(0 14px 22px rgb(0 0 0/.18))}
+h1{font:700 clamp(2.8rem,10vw,4.4rem)/1 var(--mono);margin:0 0 18px;letter-spacing:-.045em}
+h2{font-size:1.5rem;line-height:1.3;letter-spacing:-.015em;margin:0 0 14px;text-wrap:balance}
+h3{font-size:1rem;margin:0 0 6px}
+section{padding:48px 0;border-top:1px solid var(--line)}
+.lead{font-size:1.28rem;line-height:1.5;color:var(--mut);margin:0 0 26px;max-width:36ch;text-wrap:balance}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin:0}
+.btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid var(--acc);text-decoration:none;font-weight:600;font-size:.95rem}
+.btn.main{background:var(--acc);color:var(--onacc)}
+.btn.main:hover{background:var(--acchi);color:var(--onacc)}
+code{font-family:var(--mono);font-size:.9em;background:var(--tint);padding:1px 5px;border-radius:4px}
+pre{background:var(--term);color:var(--termfg);padding:18px 20px;border-radius:10px;overflow-x:auto;font:13.5px/1.75 var(--mono);margin:20px 0}
+pre code{background:none;padding:0}
+pre .c{color:#8b9297}pre .o{color:#f4a259}pre .k{color:#9fd3a8}
+.term{background:var(--term);border-radius:10px;margin:0 0 48px;box-shadow:0 18px 40px -24px rgb(0 0 0/.55);border:1px solid var(--line)}
+.term p{margin:0;padding:10px 20px;border-bottom:1px solid #ffffff14;color:#8b9297;font:12px var(--mono)}
+.term pre{margin:0;background:none}
+.warn{border:1px solid var(--warn);background:var(--warnbg);padding:14px 18px;border-radius:10px;margin:0 0 44px}
+.warn strong.t{color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;padding:0;margin:20px 0 0;list-style:none}
+.grid li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;color:var(--mut);font-size:.95rem}
+.grid h3{color:var(--fg)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;padding:0;margin:20px 0;list-style:none}
+.stats li{background:var(--card);padding:16px 18px;color:var(--mut);font-size:.88rem}
+.stats b{display:block;color:var(--acc);font:700 1.55rem/1.4 var(--mono);white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:16px 0}
+td{border-top:1px solid var(--line);padding:7px 10px 7px 0;vertical-align:top}
+td:first-child{font-family:var(--mono);color:var(--acc);white-space:nowrap;width:4.5em}
+footer{border-top:1px solid var(--line);padding:28px 0 56px;color:var(--mut);font-size:.9rem}
+@media (min-width:860px){.grid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:640px){.term pre{white-space:pre-wrap;overflow-wrap:anywhere}header{grid-template-columns:1fr;padding-top:36px;gap:20px}header img{order:-1;width:112px;height:112px}.stats{grid-template-columns:repeat(2,1fr)}nav .opt{display:none}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+<a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">rafale</a>
+<a class="opt" href="#what">Features</a>
+<a class="opt" href="#limits">Limits</a>
+<a class="opt" href="#machin">machin</a>
+<a href="#try">Try it</a>
+<a href="https://github.com/javimosch/rafale">GitHub</a>
+</div></nav>
+<main class="wrap">
+<header>
+<div>
+<h1>rafale</h1>
+<p class="lead">aria2 for agents: a download manager whose first user is a program, built in <a href="https://github.com/javimosch/machin">machin</a>.</p>
+<p class="actions"><a class="btn main" href="#try">Get v0.9.0</a><a class="btn" href="https://github.com/javimosch/rafale">Source on GitHub</a></p>
+</div>
+<img src="icon.svg" alt="rafale logo: a download arrow over a file cut into segments that fill out of order" width="184" height="184">
+</header>
+
+<div class="warn"><strong class="t">Young project: v0.9.0, one platform (linux/amd64).</strong><br>
+Throughput has <strong>not</strong> been benchmarked against aria2 or curl yet, and the aria2 RPC subset has not been tried with a real AriaNg. See <a href="#limits">the limits</a>.</div>
+
+<div class="term"><p>stdout is one JSON object; progress goes to stderr; the exit code is the error code</p>
+<pre>$ rafale get https://github.com/javimosch/rafale/releases/download/v0.9.0/rafale-linux-amd64 \
+    -x 4 --sha256 2b8ffaeb…a418
+<span class="o">{"ok":true,"version":"0.9.0","data":{"path":"./rafale-linux-amd64","bytes":6362408,
+ "resumed_from":0,"kind":"http","status":206,"segments":2,"connections":2,
+ "sha256":"2b8ffaeb…a418","verified":true,"ms":3614,…}}</span>
+
+<span class="c"># kill -9 halfway and run the same command: finished segments are kept,</span>
+<span class="c"># data.resumed_from says how many bytes were reused</span>
+
+<span class="c"># or queue it and block on the result</span>
+$ id=$(rafale add &lt;url&gt; --sha256 &lt;hex&gt; | jq -r .data.id)
+$ rafale daemon start &amp;&amp; rafale wait $id; echo $?
+<span class="k">0</span></pre>
+</div>
+
+<section>
+<h2>Why another downloader</h2>
+<p>aria2 moves bytes very well and tells a machine little: a human progress bar, free-text errors, a control file nobody can read, and an RPC you poll. rafale keeps the job and changes the interface. Every command prints one JSON object. Failures are typed and carry a semantic exit code, so an agent can branch on <code>$?</code> alone. <code>rafale guide</code> and <code>rafale help-json</code> document the tool from inside the binary, following the <a href="https://cli-specs.intrane.fr/">agent-first CLI specs</a>.</p>
+</section>
+
+<section id="what">
+<h2>What it does</h2>
+<ul class="grid">
+<li><h3>Segments</h3>Parallel Range requests, one goroutine per connection, mirrors rotated on retry.</li>
+<li><h3>Resume</h3>The segment bitmap is on disk, so a rerun after <code>kill -9</code> only fetches what is missing. A changed ETag restarts instead of mixing versions.</li>
+<li><h3>Verification</h3><code>verified</code> is true only after sha-256, sha-1 or md5 matched. A mismatch deletes the bad bytes and exits 93.</li>
+<li><h3>Sources</h3>HTTP(S), read-only FTP, Metalink 4, and BitTorrent through the <a href="https://github.com/javimosch/essaim">essaim</a> engine.</li>
+<li><h3>Credentials</h3>Headers, cookies, netrc, basic and bearer auth, HTTP proxy. Secrets only go to the first host and are redacted in all output.</li>
+<li><h3>Tasks and daemon</h3><code>add</code>, <code>wait</code>, <code>pause</code>, <code>resume</code>; a loopback daemon with a REST API and an aria2-compatible <code>/jsonrpc</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>Exit codes an agent can branch on</h2>
+<table>
+<tr><td>0</td><td>done (check <code>data.verified</code>)</td></tr>
+<tr><td>80, 85</td><td>bad arguments or values: fix the call, do not retry</td></tr>
+<tr><td>90, 92</td><td>unauthorized, not found</td></tr>
+<tr><td>93</td><td>checksum mismatch: the bytes were wrong and were deleted</td></tr>
+<tr><td>95</td><td>conflict, for example the destination is already being downloaded</td></tr>
+<tr><td>100, 105</td><td>network or server trouble: rerun the same command, it resumes</td></tr>
+</table>
+</section>
+
+<section id="limits">
+<h2>Limits</h2>
+<p>Throughput is unmeasured, so rafale makes no speed claim. Release binaries exist for linux/amd64 only. Torrents need the <code>essaim</code> binary and cannot be paused mid-flight. The aria2 RPC subset has no push notifications and always reports speeds as <code>"0"</code>. There is no SFTP, FTPS or HTTP/2, and the proxy must be plain HTTP. A poisoned mirror is only caught if you pass a checksum. <a href="https://github.com/javimosch/rafale#known-limits-honest-list">The full list</a>.</p>
+</section>
+
+<section id="machin">
+<h2>What it shows about machin</h2>
+<ul class="stats">
+<li><b>~1,900</b>lines of MFL</li>
+<li><b>6.3 MB</b>static binary, OpenSSL and CA roots inside</li>
+<li><b>34/34</b>CLI spec conformance checks</li>
+<li><b>~150</b>loopback test checks, incl. fault injection</li>
+</ul>
+<p>No C file: sockets, TLS, the HTTP client, the WebSocket server, hashing and the daemon are machin built-ins and framework modules. Segment workers are goroutines that only talk over channels, which machin checks for data races at compile time. Building rafale found three gaps in machin; they were fixed upstream in <a href="https://github.com/javimosch/machin/releases/tag/v0.151.0">v0.151.0</a> (a <code>write_file_at</code> race, streaming file hashes, <code>rename</code>).</p>
+</section>
+
+<section id="try">
+<h2>Try it</h2>
+<p>Linux x86_64. The release binary is static and needs nothing else.</p>
+<pre>curl -fsSL -o rafale https://github.com/javimosch/rafale/releases/download/v0.9.0/rafale-linux-amd64
+chmod +x rafale &amp;&amp; ./rafale install     <span class="c"># to ~/.local/bin</span>
+rafale guide                              <span class="c"># the manual, as JSON</span></pre>
+<p>From source, with <a href="https://github.com/javimosch/machin">machin</a> 0.151.0 or later and a C compiler: <code>git clone https://github.com/javimosch/rafale &amp;&amp; cd rafale &amp;&amp; ./build.sh</code>.</p>
+</section>
+
+<footer>MIT license. Telemetry is off unless you point <code>RAFALE_TELEMETRY_URL</code> at a collector. This page loads no scripts or external resources. Part of <a href="https://intrane.fr">intrane</a>.</footer>
+</main>
+</body>
+</html>
