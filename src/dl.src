@@ -5,7 +5,7 @@
 
 type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string  segments int  conns int  verified int  name string  kind string }
 
-var CHUNK_FLUSH = 1048576
+var CHUNK_FLUSH = 262144
 var HASH_MEM_MAX = 268435456
 
 // url_origin returns scheme://authority of an absolute URL ("" if not one).
@@ -95,7 +95,7 @@ func fetch_one(url, dest, maxredir, quiet, rate, net) (f) { part := dest + ".par
 		if start > 0 { hdrs = append(hdrs, "Range: bytes=" + str(start) + "-")
 			tag := trim(read_file(dest + ".etag"))
 			if tag != "" { hdrs = append(hdrs, "If-Range: " + tag) } }
-		h, ok := rs_open("GET", cur, concat_s(hdrs, hdrs_for(net, cur)), "", net.proxy)
+		h, ok := rs_open("GET", cur, concat_s(hdrs, hdrs_for(net, cur)), "", net.proxy, net.timeout)
 		if ok == 0 { return fetch_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
 		st := hs_status(h)
 		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
@@ -155,7 +155,19 @@ type Opts struct { urls []string  out string  want string  maxredir int  conns i
 
 // execute is the whole pipeline for one download: fetch, hash, verify, move into place.
 // It never exits: callers (one-shot get, the task runner) decide what to do with the result.
-func execute(o) (r) { if o.kind == "torrent" { return torrent_execute(o) }
+// execute takes a per-destination lock (mkdir is atomic; the owner's pid lets a stale lock from
+// a kill -9 be taken over) so two runs can never interleave writes into the same .part file.
+func execute(o) (r) { if o.kind == "torrent" { return execute_inner(o) }
+	lk := o.out + ".lock"
+	if system("mkdir " + sq(lk) + " 2>/dev/null") != 0 { owner := parse_int(trim(read_file(lk + "/pid")))
+		kind, size, mtime := stat(lk)
+		fresh := owner <= 1 && now_ms() / 1000 - mtime < 3
+		if alive(owner) || fresh { return fetch_fail(EXIT_CONFLICT, "busy", o.out + " is being downloaded by pid " + str(owner)) }
+		write_file(lk + "/pid", str(getpid())) } else { write_file(lk + "/pid", str(getpid())) }
+	r = execute_inner(o)
+	system("rm -rf " + sq(lk)) }
+
+func execute_inner(o) (r) { if o.kind == "torrent" { return torrent_execute(o) }
 	if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
 	if has_prefix(to_lower(o.urls[0]), "ftp://") { r = ftp_fetch(o.urls[0], o.out, o.quiet, o.limit, o.net) } else { r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl, o.limit, o.net) }
 	if r.ok == 0 { return r }

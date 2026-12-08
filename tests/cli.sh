@@ -211,11 +211,11 @@ head -c 1048576 $W/f.bin > $W/e2.bin.part; printf 'v2 3000000 1048576 "v1"\n0\n'
 out=$($R get "$U/ver?v=2" --out $W/e2.bin -x 2 --segment-size 1m --sha256 $SHA2 --quiet); ck "etag changed -> restarted, new bytes verified" "$(echo "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["resumed_from"],d["verified"])')" "0 True"
 
 # ---- M4: limits ----
-t0=$(date +%s%N); $R get $U/f.bin --out $W/lim.bin -x 3 --segment-size 1m --limit 1m --sha256 $SHA --quiet >/dev/null 2>&1; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+t0=$(date +%s%N); $R get $U/f.bin --out $W/lim.bin -x 3 --segment-size 1m --limit 3m --sha256 $SHA --quiet >/dev/null 2>&1; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 ck "limited exit" $rc 0
-ck "limit slows segmented (>=2000ms, <9000ms)" "$([ $ms -ge 2000 ] && [ $ms -lt 9000 ] && echo yes || echo "no:$ms")" yes
-t0=$(date +%s%N); $R get $U/f.bin --out $W/lim1.bin -x 1 --limit 2m --quiet >/dev/null 2>&1; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-ck "limit slows single stream (>=1000ms, <6000ms)" "$([ $ms -ge 1000 ] && [ $ms -lt 6000 ] && echo yes || echo "no:$ms")" yes
+ck "limit slows segmented (>=700ms, <5000ms)" "$([ $ms -ge 700 ] && [ $ms -lt 5000 ] && echo yes || echo "no:$ms")" yes
+t0=$(date +%s%N); $R get $U/f.bin --out $W/lim1.bin -x 1 --limit 3m --quiet >/dev/null 2>&1; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+ck "limit slows single stream (>=700ms, <5000ms)" "$([ $ms -ge 700 ] && [ $ms -lt 5000 ] && echo yes || echo "no:$ms")" yes
 ck "conn cap" "$($R get $U/f.bin --out $W/cap.bin -x 8 --max-conn-per-host 2 --segment-size 1m --quiet | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["connections"])')" 2
 
 # ---- M3: daemon ----

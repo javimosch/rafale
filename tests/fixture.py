@@ -17,6 +17,19 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("http://"):  # proxy absolute-form
             self.path = "/" + self.path.split("/", 3)[3]
             open(os.environ.get("CONNECT_LOG", "/dev/null"), "a").write("proxied:" + self.path + "\n")
+        if self.path == "/loop":
+            self.send_response(302); self.send_header("Location", "/loop"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.path == "/hang":
+            import time; time.sleep(8); return
+        if self.path == "/norange":
+            self.send_response(200); self.send_header("Content-Length", str(len(DATA))); self.end_headers(); self.wfile.write(DATA); self.close_connection = True; return
+        if self.path == "/liar":
+            rng = self.headers.get("Range")
+            if rng:
+                a = int(rng.split("=")[1].split("-")[0]); b = int(rng.split("-")[1])
+                body = DATA[a:b + 1 + 4096]   # more bytes than asked, claims the asked length
+                self.send_response(206); self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b, len(DATA)))
+                self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); self.close_connection = True; return
         if self.path == "/xredir":
             self.send_response(302); self.send_header("Location", "http://localhost:%d/auth" % self.server.server_port); self.send_header("Content-Length", "0"); self.end_headers(); return
         if self.path == "/basic":
@@ -41,7 +54,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("ETag", '"v2"' if D is DATA2 else '"v1"')
             if base == "/cd": self.send_header("Content-Disposition", 'attachment; filename="../named.bin"')
             body = D[start:end]; self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); self.close_connection = True; return
-        if self.path not in ("/f.bin", "/cut", "/flakyseg"):
+        if self.path not in ("/f.bin", "/cut", "/flakyseg", "/liar"):
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         start = 0; rng = self.headers.get("Range")
         if self.path == "/flakyseg" and rng and int(rng.split("=")[1].split("-")[0]) >= 2097152:

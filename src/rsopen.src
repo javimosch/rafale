@@ -2,7 +2,7 @@
 // for http://, CONNECT for https://). Kept as a verbatim copy with two edits; re-diff against
 // httpstream.src when upgrading machin. Needs httpstream.src for HttpStream/hs_* helpers.
 
-func rs_open(method, url, headers, body, proxy) (h, ok) {
+func rs_open(method, url, headers, body, proxy, tmo) (h, ok) {
     h = HttpStream{fd: -1, tls: 0, buf: []bytes{}, lbuf: []bytes{}, st: []int{}, status: 0, headers: ""}
     ok = 0
     // the method and URL go into the request line: no spaces or control bytes
@@ -34,8 +34,10 @@ func rs_open(method, url, headers, body, proxy) (h, ok) {
         viaproxy = 1
         if u.tls == 0 { reqtarget = url }
     }
-    fd := dial(dhost, dport)
-    if fd < 0 { return }
+    dfd, derr := dial_timeout(dhost, dport, tmo)
+    if dfd < 0 { return }
+    fd := dfd
+    socket_timeout(fd, tmo)
     tls := 0
     if viaproxy == 1 && u.tls == 1 {
         hp := u.host + ":" + str(u.port)

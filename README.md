@@ -1,12 +1,40 @@
 # rafale
 
-aria2 for agents: an agent-first, CLI-first download manager in MFL (machin).
-One JSON object on stdout, progress on stderr, semantic exit codes, resumable and verified.
+**aria2 for agents.** An agent-first, CLI-first download manager written in MFL ([machin](https://github.com/javimosch/machin)).
+One JSON object on stdout, progress on stderr, semantic exit codes, resumable and verified. Specs: https://cli-specs.intrane.fr
 
 ```sh
-./build.sh
-./rafale get https://example.com/f.iso --sha256 <hex> --dir ./dl
-./rafale guide        # the manual; help-json is the command catalog
+./build.sh                                   # needs machin + a C compiler
+./rafale get https://example.com/f.iso --sha256 <hex> --dir ./dl -x 8
+id=$(./rafale add https://example.com/f.iso --sha256 <hex> | jq -r .data.id)
+./rafale daemon start && ./rafale wait $id   # exits 0, or the failure's code
+./rafale guide                               # the manual; `help-json` is the command catalog
 ```
 
-See `docs/VISION.md`, `docs/NORTH-STAR.md`, `docs/ROADMAP.md` (M0-M10). Contract: https://cli-specs.intrane.fr
+| Command | What it does |
+|---|---|
+| `get <src>` | download in the foreground: http(s), ftp, `.meta4`, `.torrent`, magnet |
+| `add / ls / status / events / pause / resume / rm / wait` | durable task ledger (`$RAFALE_HOME/tasks/<id>.json`) |
+| `run`, `daemon start\|stop\|status`, `serve` | scheduler + loopback HTTP API + aria2-compatible `/jsonrpc` |
+| `install / uninstall / update / feedback / telemetry` | self-care (telemetry sends nothing without `RAFALE_TELEMETRY_URL`) |
+
+Exit codes: `0` ok, `80` args, `85` bad value, `90` unauthorized, `92` not found, `93` checksum mismatch,
+`95` conflict/busy, `100` network (retry), `105` server/timeout (retry), `110` internal.
+
+## What it does
+Segmented parallel download with Range, resume after `kill -9` (segment bitmap on disk), mirrors, ETag-validated resume,
+rate limits, sha-256/sha-1 verification, Metalink 4, headers/cookies/auth/netrc/proxy (credentials never leave the first
+host and are redacted in all output), read-only FTP, BitTorrent through the [essaim](https://github.com/javimosch/essaim)
+engine, a daemon with a REST API, and an aria2 JSON-RPC subset for AriaNg-style front ends.
+
+## Known limits (honest list)
+- **Throughput is unmeasured.** The north-star target (within ~10% of aria2/curl) needs a benchmark on rbm4; nothing here claims it.
+- No md5, no SFTP/FTPS, no HTTP/2, proxy must be plain-HTTP; no metalink v3.
+- Torrents need the `essaim` binary (`--engine`, `$RAFALE_ESSAIM`, or PATH); a running torrent cannot be paused mid-flight.
+- aria2 RPC: no push notifications, no `changeGlobalOption`, speeds report `"0"`. Not yet tried against a real AriaNg.
+- Hashing reads the whole file into memory up to 256 MiB, then shells out to `sha256sum`/`sha1sum` (machin has no incremental hash).
+- `update` needs `curl` and a published release; none is published yet.
+- A poisoned mirror is caught only if you pass a checksum.
+
+Tests: `./build.sh && tests/run.sh` (loopback only, no network; ~25 s). Conformance:
+`cli-spec-conformance check ./rafale --specs output,guide,daemon` (34/34).

@@ -1,5 +1,9 @@
 # rafale — roadmap (M0 → M10)
 
+**Status (local, unpublished):** M0–M9 shipped as v0.1.0–v0.7.0; M10 hardening shipped as v0.8.0.
+**v1.0.0 is gated** on what could not be verified locally: an rbm4 throughput benchmark vs aria2/curl,
+a real AriaNg session against `/jsonrpc`, and publishing a release so `update` has something to fetch.
+
 A **release is cut at a breakthrough** — a milestone after which rafale can do
 something it could not before. Non-breakthrough milestones land on `main` without
 a tag. Versions are pre-1.0 until M10.
@@ -16,7 +20,7 @@ a tag. Versions are pre-1.0 until M10.
 | M7 | Auth & net | headers, cookies, netrc, proxy, basic/bearer, TLS options, FTP (read-only) | — |
 | M8 | Self-care | update, feedback, telemetry (disclosed, opt-out), install/uninstall | **v0.6.0** — spec-complete |
 | M9 | aria2 compat | JSON-RPC shim (HTTP + WebSocket) so AriaNg-style front ends work | **v0.7.0** — drop-in front ends |
-| M10 | Hardening | conformance green, fault-injection (kill -9, truncation, lying servers), rbm4 benchmarks, docs | **v1.0.0** |
+| M10 | Hardening | conformance green, fault-injection (kill -9, truncation, lying servers), rbm4 benchmarks, docs | **v1.0.0** (gated, see above; v0.8.0 is the hardening cut) |
 
 ## Rules for every milestone
 - Tests first-class: `tests/run.sh` under 30 s, no network (loopback fixtures).

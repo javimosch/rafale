@@ -124,7 +124,7 @@ func rpc_add(body, o, off, kind) (res, err) { res = ""
 	ua := opt(body, off + 1, "user-agent")
 	if ua != "" { hdrs = append(hdrs, "User-Agent: " + ua) }
 	lim := parse_size(opt(body, off + 1, "max-download-limit"), 0)
-	op := Opts{urls: uris, out: out, want: want, maxredir: 10, conns: conns, segsize: 4194304, retries: 3, quiet: 1, ctl: "", limit: lim, algo: algo, autoname: 0, kind: "http", extra: "", engine: "", net: Net{plain: hdrs, secret: secret, authhost: url_host(uris[0]), proxy: ""}}
+	op := Opts{urls: uris, out: out, want: want, maxredir: 10, conns: conns, segsize: 4194304, retries: 3, quiet: 1, ctl: "", limit: lim, algo: algo, autoname: 0, kind: "http", extra: "", engine: "", net: Net{plain: hdrs, secret: secret, authhost: url_host(uris[0]), proxy: "", timeout: 30000}}
 	if torrent_src(uris[0]) { op.kind = "torrent"
 		op.out = dir }
 	res = enqueue(op) }

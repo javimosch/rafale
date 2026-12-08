@@ -61,7 +61,7 @@ func task_json(t) (j) { t.secret = redact(t.secret)
 
 func opts_of(t) (o) { lim := t.limit
 	if lim == 0 { lim = parse_int(env("RAFALE_LIMIT_DEFAULT")) }
-	o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause", limit: lim, algo: t.algo, autoname: 0, kind: t.kind, extra: t.extra, engine: t.engine, net: Net{plain: t.hdr, secret: t.secret, authhost: t.authhost, proxy: t.proxy}} }
+	o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause", limit: lim, algo: t.algo, autoname: 0, kind: t.kind, extra: t.extra, engine: t.engine, net: Net{plain: t.hdr, secret: t.secret, authhost: t.authhost, proxy: t.proxy, timeout: 30000}} }
 
 func enqueue(o) (id) { id = new_id(o.urls[0])
 	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: "", pid: 0, limit: o.limit, algo: o.algo, kind: o.kind, extra: o.extra, engine: o.engine, hdr: o.net.plain, secret: o.net.secret, authhost: o.net.authhost, proxy: o.net.proxy}

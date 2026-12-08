@@ -3,7 +3,7 @@
 // FIRST url: a redirect or a mirror on another host never sees them. They are stored in the
 // task record (so a resume keeps working) and redacted in everything printed.
 
-type Net struct { plain []string  secret []string  authhost string  proxy string }
+type Net struct { plain []string  secret []string  authhost string  proxy string  timeout int }
 
 func url_host(u) (h) { h = hs_url(u).host }
 
@@ -58,7 +58,7 @@ func has_suffix_str(s, suf) (yes) { yes = false
 	if len(s) >= len(suf) { if substr(s, len(s) - len(suf), len(s)) == suf { yes = true } } }
 
 func net_from(a, firsturl) (n) { host := url_host(firsturl)
-	n = Net{plain: []string{}, secret: []string{}, authhost: host, proxy: flag_val(a, "--proxy", env("RAFALE_PROXY"))}
+	n = Net{plain: []string{}, secret: []string{}, authhost: host, proxy: flag_val(a, "--proxy", env("RAFALE_PROXY")), timeout: parse_int(flag_val(a, "--timeout", "30000"))}
 	for _, h := range flag_all(a, "--header") { if header_ok(h) == false { fail(EXIT_VALUE, "bad_header", "a header must be 'Name: value' on one line", []string{}) }
 		if is_secret_name(substr(h, 0, index(h, ":"))) { n.secret = append(n.secret, h) } else { n.plain = append(n.plain, h) } }
 	ua := flag_val(a, "--user-agent", "")

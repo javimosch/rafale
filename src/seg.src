@@ -24,7 +24,7 @@ func probe_fail(code, etype, msg) (p) { p = Probe{ok: 0, total: -1, ranges: 0, f
 func probe_url(url, maxredir, net) (p) { cur := url
 	hops := 0
 	for 1 == 1 {
-		h, ok := rs_open("GET", cur, concat_s([]string{"Range: bytes=0-0"}, hdrs_for(net, cur)), "", net.proxy)
+		h, ok := rs_open("GET", cur, concat_s([]string{"Range: bytes=0-0"}, hdrs_for(net, cur)), "", net.proxy, net.timeout)
 		if ok == 0 { return probe_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
 		st := hs_status(h)
 		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
@@ -56,7 +56,7 @@ func probe_url(url, maxredir, net) (p) { cur := url
 
 // seg_fetch returns "" on success, else a short error. Exactly b-a+1 bytes or it fails.
 func seg_fetch(url, part, a, b, rate, net) (err) { err = ""
-	h, ok := rs_open("GET", url, concat_s([]string{"Range: bytes=" + str(a) + "-" + str(b)}, hdrs_for(net, url)), "", net.proxy)
+	h, ok := rs_open("GET", url, concat_s([]string{"Range: bytes=" + str(a) + "-" + str(b)}, hdrs_for(net, url)), "", net.proxy, net.timeout)
 	if ok == 0 { return "connect" }
 	if hs_status(h) != 206 { st := hs_status(h)
 		hs_close(h)
@@ -68,6 +68,7 @@ func seg_fetch(url, part, a, b, rate, net) (err) { err = ""
 	thr0 := now_ms()
 	for more == 1 {
 		buf = bytes_concat(buf, chunk)
+		if got + len(buf) > need { hs_close(h)  return "long" }
 		throttle(thr0, got + len(buf), rate)
 		if len(buf) >= CHUNK_FLUSH { if write_file_at(part, a + got, buf) < 0 { hs_close(h)  return "write" }
 			got = got + len(buf)
@@ -82,6 +83,7 @@ func seg_fetch(url, part, a, b, rate, net) (err) { err = ""
 func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, net, work, res) { for 1 == 1 {
 		idx := <-work
 		if idx < 0 { return }
+		if file_size(part + ".abort") >= 0 { res <- str(idx) + "|3|aborted"  continue }
 		if ctl != "" { if file_size(ctl) >= 0 { res <- str(idx) + "|2|paused"  continue } }
 		a := idx * segsize
 		b := a + segsize - 1
@@ -138,6 +140,7 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 			f = fetch_one(mirrors[0], dest, maxredir, quiet, limit, net)
 		if f.ok == 1 { if f.name == "" { f.name = cdname } } }
 		return f }
+	if (total + segsize - 1) / segsize > 100000 { segsize = ((total / 100000 + 1048575) / 1048576) * 1048576 }
 	nseg := (total + segsize - 1) / segsize
 	done := load_state(sf, total, segsize, nseg, etag)
 	resumed := 0
@@ -167,11 +170,13 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 		if parts[1] == "1" { fetched = fetched + 1
 			k := parse_int(parts[0])
 			write_file_at(sf, file_size(sf), bytes(str(k) + "\n")) }
-		if parts[1] == "0" { failed = "segment " + parts[0] + ": " + parts[2] }
+		if parts[1] == "0" { if failed == "" { failed = "segment " + parts[0] + ": " + parts[2]
+				write_file(part + ".abort", "1") } }
 		if parts[1] == "2" { paused = 1 }
 		if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
 			eprintln("rafale: " + str(fetched) + "/" + str(nseg) + " segments") } }
 		r = r + 1 }
+	remove(part + ".abort")
 	if paused == 1 { return fetch_fail(EXIT_CONFLICT, "paused", "paused at " + str(fetched) + "/" + str(nseg) + " segments") }
 	if failed != "" { return fetch_fail(EXIT_NETWORK, "segment_failed", failed + "; rerun to resume (" + str(fetched) + "/" + str(nseg) + " segments done)") }
 	if file_size(part) != total { return fetch_fail(EXIT_INTERNAL, "size_mismatch", "assembled " + str(file_size(part)) + " bytes, expected " + str(total)) }
