@@ -71,6 +71,10 @@ $R pause $id2 >/dev/null 2>&1; ck "pause terminal -> 95" $? 95
 $R status ffffffff >/dev/null 2>&1; ck "unknown task -> 92" $? 92
 id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
+# pause a RUNNING single-stream task mid-transfer (throttled so it is still active)
+pid4=$($R add $U/f.bin --out $W/P4.bin -x 1 --limit 300k | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+$R exec $pid4 >/dev/null 2>&1 & EP=$!; sleep 1.2; $R pause $pid4 >/dev/null; wait $EP
+ck "running task pauses mid-transfer" "$($R status $pid4 | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["state"], 0 < d["bytes"] < 3000000)')" "paused True"
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
 # ---- M9: aria2 JSON-RPC ----

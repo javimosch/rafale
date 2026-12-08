@@ -63,7 +63,25 @@ func probe(host, port) (status, pid) { status = 0
 func is_loopback(h) (yes) { yes = false
 	if h == "127.0.0.1" || h == "localhost" || h == "::1" { yes = true } }
 
-func scheduler(maxa, self, hm, glimit) { for 1 == 1 { reap_stale()
+// Global options: what serve was started with, changeable at run time through the aria2
+// RPC (changeGlobalOption). One small JSON file, re-read by the scheduler on every pass.
+type GOpts struct { maxactive int  limit int  dir string }
+
+func gopts_path() (p) { p = home() + "/global.json" }
+
+func load_gopts() (g) { g = GOpts{maxactive: 3, limit: 0, dir: "."}
+	if file_size(gopts_path()) > 0 { g = parse(read_file(gopts_path()), GOpts{})
+		if g.maxactive < 1 { g.maxactive = 1 }
+		if g.dir == "" { g.dir = "." } } }
+
+func save_gopts(g) { tmp := gopts_path() + ".tmp"
+	write_file(tmp, json(g))
+	mv(tmp, gopts_path()) }
+
+func scheduler(maxa0, self, hm, glimit0) { for 1 == 1 { reap_stale()
+		g := load_gopts()
+		maxa := g.maxactive
+		glimit := g.limit
 		queued := []string{}
 		active := 0
 		for _, n := range list_dir(tdir()) { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
@@ -161,6 +179,9 @@ func cmd_serve(a) { host := flag_val(a, "--host", env("RAFALE_HOST"))
 	maxa := parse_int(flag_val(a, "--max-active", "3"))
 	mkdir_p(home())
 	glimit := parse_size(flag_val(a, "--limit", env("RAFALE_LIMIT")), 0)
+	dir := flag_val(a, "--dir", env("PWD"))
+	if dir == "" { dir = "." }
+	save_gopts(GOpts{maxactive: maxa, limit: glimit, dir: dir})
 	go scheduler(maxa, args()[0], home(), glimit)
 	eprintln("[serve] listening on http://" + host + ":" + str(port))
 	origin := flag_val(a, "--rpc-allow-origin", env("RAFALE_RPC_ORIGIN"))

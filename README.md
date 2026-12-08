@@ -33,7 +33,7 @@ engine, a daemon with a REST API, and an aria2 JSON-RPC subset for AriaNg-style 
 - **Throughput: one benchmark so far** ([docs/BENCHMARK.md](docs/BENCHMARK.md)): within ~10% of aria2c on a ~1 Gbit link at 1/4/8 connections, faster on loopback, less memory. One machine, one CDN; no slow or lossy links tested.
 - md5 is accepted only to check digests others publish. No SFTP/FTPS, no HTTP/2, proxy must be plain-HTTP; no metalink v3.
 - Torrents need the `essaim` binary (`--engine`, `$RAFALE_ESSAIM`, or PATH); a running torrent cannot be paused mid-flight.
-- aria2 RPC: no push notifications, no `changeGlobalOption`, speeds report `"0"`. Not yet tried against a real AriaNg.
+- aria2 RPC: tested with AriaNg 1.3.15 over WebSocket (add, lists, detail, per-task options, pause, resume, remove, global options, save session). Still missing: push notifications, live speeds (reported as `"0"`), auto-renaming a second download of the same file name (rafale refuses it with exit 95), most aria2 options (refused by name, never silently ignored).
 - Needs machin >= 0.151.0 to build (streaming `sha*_file`, `rename`, the `write_file_at` race fix).
 - `update` needs `curl` and a published release; none is published yet.
 - A poisoned mirror is caught only if you pass a checksum.

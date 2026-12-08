@@ -81,7 +81,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 56px;color:var(--mut);fon
 </header>
 
 <div class="warn"><strong class="t">Young project: v0.9.1, one platform (linux/amd64).</strong><br>
-One <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a> so far: within about 10% of aria2c on a ~1 Gbit link, on one machine. The aria2 RPC subset has not been tried with a real AriaNg. See <a href="#limits">the limits</a>.</div>
+One <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a> so far: within about 10% of aria2c on a ~1 Gbit link, on one machine. The aria2 RPC subset works with AriaNg 1.3.15. See <a href="#limits">the limits</a>.</div>
 
 <div class="term"><p>stdout is one JSON object; progress goes to stderr; the exit code is the error code</p>
 <pre>$ rafale get https://github.com/javimosch/rafale/releases/download/v0.9.0/rafale-linux-amd64 \
@@ -130,7 +130,7 @@ $ rafale daemon start &amp;&amp; rafale wait $id; echo $?
 
 <section id="limits">
 <h2>Limits</h2>
-<p>Throughput has one <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a>: parity with aria2c on one fast link, not tested on slow or lossy ones. Release binaries exist for linux/amd64 only. Torrents need the <code>essaim</code> binary and cannot be paused mid-flight. The aria2 RPC subset has no push notifications and always reports speeds as <code>"0"</code>. There is no SFTP, FTPS or HTTP/2, and the proxy must be plain HTTP. A poisoned mirror is only caught if you pass a checksum. <a href="https://github.com/javimosch/rafale#known-limits-honest-list">The full list</a>.</p>
+<p>Throughput has one <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a>: parity with aria2c on one fast link, not tested on slow or lossy ones. Release binaries exist for linux/amd64 only. Torrents need the <code>essaim</code> binary and cannot be paused mid-flight. The aria2 RPC subset has no push notifications and reports speeds as <code>"0"</code>; it was tested with AriaNg 1.3.15. There is no SFTP, FTPS or HTTP/2, and the proxy must be plain HTTP. A poisoned mirror is only caught if you pass a checksum. <a href="https://github.com/javimosch/rafale#known-limits-honest-list">The full list</a>.</p>
 </section>
 
 <section id="machin">

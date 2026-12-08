@@ -24,7 +24,7 @@ func resolve_loc(base, loc) (u) { u = loc
 // one arena { } per chunk, so memory stays flat: before this, every chunk lived until the
 // goroutine ended (1 GiB download = ~5 GB RSS, OOM). Chunked/close-delimited bodies keep
 // the httpstream path. Bytes past Content-Length are never written.
-func body_to_file(h, part, off, rate, quiet, total, cap) (got, err) { got = 0
+func body_to_file(h, part, off, rate, quiet, total, cap, ctl) (got, err) { got = 0
 	err = ""
 	thr0 := now_ms()
 	last := now_ms()
@@ -51,8 +51,10 @@ func body_to_file(h, part, off, rate, quiet, total, cap) (got, err) { got = 0
 			rem = rem - n
 			h.st[1] = rem
 			throttle(thr0, got, rate)
-			if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
-					eprintln("rafale: " + str(off + got) + " / " + str(total) + " bytes") } } }
+			if now_ms() - last >= 1000 { last = now_ms()
+				// a pause request is honoured mid-transfer, not only between segments
+				if ctl != "" { if file_size(ctl) >= 0 { err = "paused"  return got, err } }
+				if quiet == 0 { eprintln("rafale: " + str(off + got) + " / " + str(total) + " bytes") } } }
 		h.st[3] = 1
 		return got, err }
 	buf := bytes("")
@@ -125,7 +127,7 @@ func backoff(attempt) { d := 200
 	if d > 5000 { d = 5000 }
 	sleep(d) }
 
-func fetch_one(url, dest, maxredir, quiet, rate, net) (f) { part := dest + ".part"
+func fetch_one(url, dest, maxredir, quiet, rate, net, ctl) (f) { part := dest + ".part"
 	t0 := now_ms()
 	start := 0
 	if file_size(part) > 0 { start = file_size(part) }
@@ -167,8 +169,9 @@ func fetch_one(url, dest, maxredir, quiet, rate, net) (f) { part := dest + ".par
 		total := -1
 		if hs_header(h, "Content-Length") != "" { total = start + clen }
 		if file_size(part) < 0 { write_file_bytes(part, bytes("")) }
-		n, berr := body_to_file(h, part, start, rate, quiet, total, 0 - 1)
+		n, berr := body_to_file(h, part, start, rate, quiet, total, 0 - 1, ctl)
 		hs_close(h)
+		if berr == "paused" { return fetch_fail(EXIT_CONFLICT, "paused", "paused at " + str(start + n) + " bytes") }
 		if berr == "write" { return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
 		got := start + n
 		if total >= 0 && got < total { return fetch_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
