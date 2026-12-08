@@ -3,7 +3,7 @@
 // the single source of truth; <id>.events is an append-only history; <id>.pause is the
 // control flag a running worker checks between segments.
 
-type Task struct { id string  urls []string  out string  state string  want string  maxredir int  conns int  segsize int  retries int  bytes int  total int  code int  etype string  msg string  created int  updated int  sha string  verified int  ms int  segments int  resumed int  final_url string }
+type Task struct { id string  urls []string  out string  state string  want string  maxredir int  conns int  segsize int  retries int  bytes int  total int  code int  etype string  msg string  created int  updated int  sha string  verified int  ms int  segments int  resumed int  final_url string  pid int }
 
 func home() (h) { h = env("RAFALE_HOME")
 	if h == "" { h = env("HOME") + "/.rafale" } }
@@ -58,13 +58,23 @@ func task_json(t) (j) { j = json(t) }
 
 func opts_of(t) (o) { o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause"} }
 
+func enqueue(o) (id) { id = new_id(o.urls[0])
+	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: "", pid: 0}
+	save_task(t)
+	event(id, "state", "queued") }
+
+// reap_stale re-queues tasks marked active whose worker process is gone (crash, kill -9,
+// daemon restart): their .part/.rafale state is on disk, so a rerun resumes.
+func reap_stale() { for _, n := range list_dir(tdir()) { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
+			if ok == 1 { if t.state == "active" { if t.pid > 1 { if kill(t.pid, 0) != 0 { t.state = "queued"
+							t.pid = 0
+							save_task(t)
+							event(t.id, "state", "queued (worker gone)") } } } } } } }
+
 func cmd_add(a) { url := arg_at(a, 2)
 	if url == "" { fail(EXIT_ARGS, "missing_argument", "add needs a URL", []string{"rafale add https://example.com/f.bin --sha256 <hex>"}) }
 	o := opts_from(a, url)
-	id := new_id(url)
-	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: ""}
-	save_task(t)
-	event(id, "state", "queued")
+	id := enqueue(o)
 	emit("{\"id\":\"" + id + "\",\"state\":\"queued\",\"out\":\"" + jesc(o.out) + "\"}") }
 
 func cmd_ls(a) { want := flag_val(a, "--state", "")
@@ -117,6 +127,7 @@ func cmd_exec(a) { t := need_task(a)
 	if t.state != "queued" { fail(EXIT_CONFLICT, "not_queued", "task is " + t.state, []string{}) }
 	remove(tdir() + "/" + t.id + ".pause")
 	t.state = "active"
+	t.pid = getpid()
 	save_task(t)
 	event(t.id, "state", "active")
 	r := execute(opts_of(t))
@@ -134,6 +145,7 @@ func cmd_exec(a) { t := need_task(a)
 		t.code = r.code
 		t.etype = r.etype
 		t.msg = r.msg }
+	t.pid = 0
 	save_task(t)
 	event(t.id, "state", t.state)
 	t.bytes = progress(t)
@@ -151,11 +163,13 @@ func cmd_wait(a) { id := arg_at(a, 2)
 		sleep(200) } }
 
 // run drains the queue: up to --max-active `rafale exec` children at once, until nothing is queued/active.
-func cmd_run(a) { maxa := parse_int(flag_val(a, "--max-active", "2"))
+func cmd_run(a) { reap_stale()
+	maxa := parse_int(flag_val(a, "--max-active", "2"))
 	if maxa < 1 { maxa = 1 }
 	self := args()[0]
 	started := 0
-	for 1 == 1 { queued := []string{}
+	for 1 == 1 { reap_stale()
+		queued := []string{}
 		active := 0
 		for _, n := range list_dir(tdir()) { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
 				if ok == 1 { if t.state == "queued" { queued = append(queued, t.id) }

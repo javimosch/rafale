@@ -1,8 +1,10 @@
 framework/httpstream.src
+framework/machweb.src
 src/output.src
 src/util.src
 src/dl.src
 src/seg.src
+src/daemon.src
 src/ledger.src
 src/guide.src
 src/main.src

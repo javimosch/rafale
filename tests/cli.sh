@@ -72,4 +72,28 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M3: daemon ----
+export RAFALE_HOME=$W/dhome; DP=$((40000 + RANDOM % 20000))
+out=$($R daemon start --port $DP); ck "daemon start" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["daemon"])')" started
+ck "daemon idempotent" "$($R daemon start --port $DP | python3 -c 'import sys,json;print(json.load(sys.stdin)["daemon"])')" already_running
+$R daemon status --port $DP >/dev/null; ck "status running" $? 0
+did=$($R add $U/f.bin --out $W/D.bin -x 2 --segment-size 1m --sha256 $SHA | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+$R wait $did --timeout 25000 >/dev/null; ck "daemon ran the task" $? 0
+ck "daemon result hash" "$(sha256sum $W/D.bin | cut -c1-64)" $SHA
+ck "http list" "$(curl -s http://127.0.0.1:$DP/tasks | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["ok"],len(d["tasks"]))')" "True 1"
+hid=$(curl -s -X POST -d "{\"url\":\"$U/f.bin\",\"out\":\"$W/H.bin\",\"sha256\":\"$SHA\"}" http://127.0.0.1:$DP/tasks | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+$R wait $hid --timeout 25000 >/dev/null; ck "http-added task completes" $? 0
+ck "http task state" "$(curl -s http://127.0.0.1:$DP/tasks/$hid | python3 -c 'import sys,json;print(json.load(sys.stdin)["task"]["state"])')" done
+ck "http 404" "$(curl -s -o /dev/null -w %{http_code} http://127.0.0.1:$DP/tasks/deadbeef)" 404
+ck "stop" "$($R daemon stop --port $DP | python3 -c 'import sys,json;print(json.load(sys.stdin)["daemon"])')" stopped
+$R daemon status --port $DP >/dev/null; ck "status stopped -> 3" $? 3
+ck "stop twice ok" "$($R daemon stop --port $DP | python3 -c 'import sys,json;print(json.load(sys.stdin)["daemon"])')" already_stopped
+$R serve --host 0.0.0.0 --port $DP >/dev/null 2>&1; ck "wide bind needs token -> 82" $? 82
+# a worker that died mid-task gets re-queued
+sid=$($R add $U/f.bin --out $W/S.bin --sha256 $SHA | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+python3 - "$RAFALE_HOME/tasks/$sid.json" <<'PY'
+import json,sys; p=sys.argv[1]; t=json.load(open(p)); t["state"]="active"; t["pid"]=999999; json.dump(t,open(p,"w"))
+PY
+$R run --max-active 1 >/dev/null; $R wait $sid --timeout 25000 >/dev/null; ck "stale worker requeued and finished" $? 0
+unset RAFALE_HOME
 exit $fail

@@ -43,4 +43,6 @@ func main() { a := args()
 	if cmd == "exec" { cmd_exec(a) }
 	if cmd == "wait" { cmd_wait(a) }
 	if cmd == "run" { cmd_run(a) }
+	if cmd == "serve" { cmd_serve(a) }
+	if cmd == "daemon" { cmd_daemon(a) }
 	fail(EXIT_ARGS, "unknown_command", "no such command: " + cmd, []string{"rafale help-json", "rafale guide"}) }
