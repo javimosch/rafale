@@ -2,12 +2,25 @@
 #   /f.bin full file | /redir -> /f.bin | /cut sends half then closes | 404 elsewhere
 import http.server, sys, os
 DATA = bytes((i * 7 + 3) % 256 for i in range(3_000_000))
+DATA2 = DATA[::-1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def do_GET(self):
         if self.path == "/redir":
             self.send_response(302); self.send_header("Location", "/f.bin"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        base = self.path.split("?")[0]
+        if base == "/ver" or base == "/cd":
+            D = DATA2 if self.path.endswith("v=2") else DATA
+            rng = self.headers.get("Range"); start = 0; end = len(D)
+            if rng:
+                a, b = rng.split("=")[1].split("-"); start = int(a); end = min(int(b) + 1, len(D)) if b else len(D)
+                self.send_response(206); self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end-1, len(D)))
+            else:
+                self.send_response(200)
+            self.send_header("ETag", '"v2"' if D is DATA2 else '"v1"')
+            if base == "/cd": self.send_header("Content-Disposition", 'attachment; filename="../named.bin"')
+            body = D[start:end]; self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); self.close_connection = True; return
         if self.path not in ("/f.bin", "/cut", "/flakyseg"):
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         start = 0; rng = self.headers.get("Range")

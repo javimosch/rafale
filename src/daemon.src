@@ -76,7 +76,7 @@ func scheduler(maxa, self, hm, glimit) { for 1 == 1 { reap_stale()
 			k = k + 1 }
 		sleep(500) } }
 
-type AddReq struct { url string  mirrors []string  out string  dir string  sha256 string  connections int  segment_size int  retries int  limit int }
+type AddReq struct { url string  mirrors []string  out string  dir string  sha256 string  sha1 string  connections int  segment_size int  retries int  limit int }
 
 func err_json(msg) (j) { j = "{\"ok\":false,\"error\":\"" + jesc(msg) + "\"}" }
 
@@ -110,7 +110,11 @@ func api(req, token) (res) { path := req.path
 			if seg < 65536 { seg = 4194304 }
 			retries := r.retries
 			if retries < 1 { retries = 3 }
-			o := Opts{urls: urls, out: out, want: to_lower(r.sha256), maxredir: 10, conns: conns, segsize: seg, retries: retries, quiet: 1, ctl: "", limit: r.limit}
+			algov := "sha256"
+			wantv := to_lower(r.sha256)
+			if r.sha1 != "" { algov = "sha1"
+				wantv = to_lower(r.sha1) }
+			o := Opts{urls: urls, out: out, want: wantv, maxredir: 10, conns: conns, segsize: seg, retries: retries, quiet: 1, ctl: "", limit: r.limit, algo: algov, autoname: 0}
 			id := enqueue(o)
 			return ok_json("{\"ok\":true,\"id\":\"" + id + "\",\"state\":\"queued\"}") }
 		rows := []string{}

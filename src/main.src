@@ -1,31 +1,76 @@
 // The command surface. One JSON object on stdout, context on stderr, semantic exit code.
 
-// opts_from parses the download flags shared by get and add.
-func opts_from(a, url) (o) { want := to_lower(flag_val(a, "--sha256", ""))
-	if want != "" { if len(want) != 64 || is_hex(want) == 0 { fail(EXIT_VALUE, "bad_checksum", "--sha256 must be 64 hex characters", []string{}) } }
-	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// are supported so far", []string{"rafale get https://..."}) }
-	out := flag_val(a, "--out", "")
-	if out == "" { out = flag_val(a, "--dir", ".") + "/" + name_from_url(url) }
-	urls := []string{url}
-	for _, m := range flag_all(a, "--mirror") { urls = append(urls, m) }
-	conns := parse_int(flag_val(a, "-x", flag_val(a, "--connections", "4")))
+// checksum_from reads --checksum algo=hex (or the --sha256/--sha1 shorthands) -> (algo, hex).
+func checksum_from(a) (algo, want) { algo = ""
+	want = ""
+	c := flag_val(a, "--checksum", "")
+	if c != "" { eq := index(c, "=")
+		if eq < 0 { fail(EXIT_VALUE, "bad_checksum", "--checksum wants algo=hex, e.g. sha-256=<hex>", []string{}) }
+		algo = norm_algo(substr(c, 0, eq))
+		want = to_lower(substr(c, eq + 1, len(c)))
+		if algo == "" { fail(EXIT_VALUE, "unsupported_checksum", "only sha-256 and sha-1 are supported (no md5 in machin yet)", []string{"--checksum sha-256=<hex>"}) } }
+	if flag_val(a, "--sha256", "") != "" { algo = "sha256"
+		want = to_lower(flag_val(a, "--sha256", "")) }
+	if flag_val(a, "--sha1", "") != "" { algo = "sha1"
+		want = to_lower(flag_val(a, "--sha1", "")) }
+	if want != "" { n := 64
+		if algo == "sha1" { n = 40 }
+		if len(want) != n || is_hex(want) == 0 { fail(EXIT_VALUE, "bad_checksum", algo + " needs " + str(n) + " hex characters", []string{}) } } }
+
+func one_opts(a, urls, out, algo, want, autoname) (o) { conns := parse_int(flag_val(a, "-x", flag_val(a, "--connections", "4")))
 	if conns < 1 { fail(EXIT_VALUE, "bad_connections", "-x must be >= 1", []string{}) }
 	maxhost := parse_int(flag_val(a, "--max-conn-per-host", "16"))
 	if conns > maxhost { conns = maxhost }
 	segsize := parse_size(flag_val(a, "--segment-size", "4M"), 4194304)
 	if segsize < 65536 { fail(EXIT_VALUE, "bad_segment_size", "--segment-size must be >= 64k", []string{}) }
-	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0)} }
+	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0), algo: algo, autoname: autoname} }
+
+// opts_list_from turns the first argument into one Opts per file: a plain URL gives one, a
+// Metalink (.meta4 URL or local file) gives one per <file>.
+func opts_list_from(a, url) (os) { os = []Opts{}
+	algo, want := checksum_from(a)
+	dir := flag_val(a, "--dir", ".")
+	extra := flag_all(a, "--mirror")
+	if meta_is(url) || flag_on(a, "--metalink") == 1 { doc := ""
+		if has_prefix(url, "http://") || has_prefix(url, "https://") { st, body, err := http_get(url)
+			if err != "" || st != 200 { fail(EXIT_NETWORK, "metalink_fetch_failed", "cannot fetch " + url + " (" + str(st) + " " + err + ")", []string{}) }
+			doc = body } else { if file_size(url) < 0 { fail(EXIT_NOTFOUND, "no_such_file", "no metalink at " + url, []string{}) }
+			doc = read_file(url) }
+		files := parse_meta4(doc)
+		if len(files) == 0 { fail(EXIT_VALUE, "empty_metalink", "no usable <file> in the metalink", []string{}) }
+		for _, f := range files { if len(f.urls) == 0 { fail(EXIT_VALUE, "metalink_no_sources", f.name + " has no http(s) sources", []string{}) }
+			urls := f.urls
+			for _, m := range extra { urls = append(urls, m) }
+			al := algo
+			wn := want
+			if wn == "" { al = f.algo
+				wn = f.want }
+			out := flag_val(a, "--out", "")
+			if out == "" || len(files) > 1 { out = dir + "/" + f.name }
+			os = append(os, one_opts(a, urls, out, al, wn, 0)) }
+		return os }
+	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// (and .meta4) are supported so far", []string{"rafale get https://..."}) }
+	urls := []string{url}
+	for _, m := range extra { urls = append(urls, m) }
+	out := flag_val(a, "--out", "")
+	auto := 0
+	if out == "" { out = dir + "/" + name_from_url(url)
+		auto = 1 }
+	os = append(os, one_opts(a, urls, out, algo, want, auto)) }
 
 func result_json(url, r) (j) { verified := "false"
 	if r.verified == 1 { verified = "true" }
 	j = "{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(r.final_url) + "\",\"path\":\"" + jesc(r.path) + "\",\"bytes\":" + str(r.bytes) + ",\"resumed_from\":" + str(r.resumed) + ",\"status\":" + str(r.status) + ",\"segments\":" + str(r.segments) + ",\"connections\":" + str(r.conns) + ",\"sha256\":\"" + r.sha + "\",\"verified\":" + verified + ",\"ms\":" + str(r.ms) + "}" }
 
 func cmd_get(a) { url := arg_at(a, 2)
-	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
-	o := opts_from(a, url)
-	r := execute(o)
-	if r.ok == 0 { fail(r.code, r.etype, r.msg, []string{"rafale get " + url}) }
-	emit(result_json(url, r)) }
+	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL or .meta4", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
+	list := opts_list_from(a, url)
+	rows := []string{}
+	for _, o := range list { r := execute(o)
+		if r.ok == 0 { fail(r.code, r.etype, o.out + ": " + r.msg, []string{"rafale get " + url}) }
+		rows = append(rows, result_json(o.urls[0], r)) }
+	if len(rows) == 1 { emit(rows[0]) }
+	emit("{\"files\":[" + join(rows, ",") + "]}") }
 
 func main() { a := args()
 	cmd := arg_at(a, 1)

@@ -1,0 +1,100 @@
+// M5: Metalink 4 (RFC 5854). A .meta4 names the file, its size, hashes and a prioritised list
+// of mirrors: exactly what the segmented engine consumes. Parsing is a deliberate small string
+// scan (no DOM): metalinks are flat, and a hostile document must not be able to do more than
+// pick a name, a hash and some URLs -- the name is reduced to a basename and every URL is
+// re-validated to http(s) later.
+
+type MFile struct { name string  size int  algo string  want string  urls []string  skipped string }
+
+func xml_unesc(s) (o) { o = replace(s, "&lt;", "<")
+	o = replace(o, "&gt;", ">")
+	o = replace(o, "&quot;", "\"")
+	o = replace(o, "&apos;", "'")
+	o = replace(o, "&amp;", "&") }
+
+// tag_attr reads name="value" from an opening tag's text ("" if absent).
+func tag_attr(tag, name) (v) { v = ""
+	k := index(tag, " " + name + "=\"")
+	if k < 0 { return v }
+	rest := substr(tag, k + len(name) + 3, len(tag))
+	e := index(rest, "\"")
+	if e >= 0 { v = xml_unesc(substr(rest, 0, e)) } }
+
+// safe_name reduces a (possibly hostile) file name to one path segment.
+func safe_name(n) (s) { s = basename(replace(n, "\\", "/"))
+	if s == ".." || s == "." { s = "" } }
+
+func meta_is(url) (yes) { yes = false
+	u := url
+	q := index(u, "?")
+	if q >= 0 { u = substr(u, 0, q) }
+	if len(u) > 6 { if substr(u, len(u) - 6, len(u)) == ".meta4" { yes = true } }
+	if len(u) > 9 { if substr(u, len(u) - 9, len(u)) == ".metalink" { yes = true } } }
+
+// norm_algo maps names to the two we can compute; "" means unsupported (md5 and friends).
+func norm_algo(t) (a) { a = ""
+	l := to_lower(t)
+	if l == "sha-256" || l == "sha256" { a = "sha256" }
+	if l == "sha-1" || l == "sha1" { a = "sha1" } }
+
+func parse_meta4(doc) (files) { files = []MFile{}
+	pos := 0
+	for 1 == 1 { i := index(substr(doc, pos, len(doc)), "<file ")
+		if i < 0 { break }
+		start := pos + i
+		endrel := index(substr(doc, start, len(doc)), "</file>")
+		if endrel < 0 { break }
+		block := substr(doc, start, start + endrel)
+		pos = start + endrel + 7
+		gt := index(block, ">")
+		name := safe_name(tag_attr(substr(block, 0, gt), "name"))
+		if name == "" { continue }
+		size := -1
+		si := index(block, "<size>")
+		if si >= 0 { se := index(substr(block, si, len(block)), "</size>")
+			if se > 0 { size = parse_int(trim(substr(block, si + 6, si + se))) } }
+		algo := ""
+		want := ""
+		skipped := ""
+		hp := 0
+		for 1 == 1 { hi := index(substr(block, hp, len(block)), "<hash ")
+			if hi < 0 { break }
+			hs := hp + hi
+			hg := index(substr(block, hs, len(block)), ">")
+			he := index(substr(block, hs, len(block)), "</hash>")
+			if hg < 0 || he < 0 { break }
+			htype := tag_attr(substr(block, hs, hs + hg), "type")
+			hv := to_lower(trim(substr(block, hs + hg + 1, hs + he)))
+			na := norm_algo(htype)
+			if na != "" { if algo == "" || na == "sha256" { algo = na  want = hv } }
+			if na == "" { skipped = htype }
+			hp = hs + he + 7 }
+		prios := []int{}
+		urls := []string{}
+		up := 0
+		for 1 == 1 { ui := index(substr(block, up, len(block)), "<url")
+			if ui < 0 { break }
+			us := up + ui
+			ug := index(substr(block, us, len(block)), ">")
+			ue := index(substr(block, us, len(block)), "</url>")
+			if ug < 0 || ue < 0 { break }
+			tag := substr(block, us, us + ug)
+			u := xml_unesc(trim(substr(block, us + ug + 1, us + ue)))
+			pr := parse_int(tag_attr(tag, "priority"))
+			if tag_attr(tag, "priority") == "" { pr = 100 }
+			if has_prefix(u, "http://") || has_prefix(u, "https://") { urls = append(urls, u)  prios = append(prios, pr) }
+			up = us + ue + 6 }
+		// stable selection sort by priority (lower first)
+		n := len(urls)
+		a := 0
+		for a < n { m := a
+			b := a + 1
+			for b < n { if prios[b] < prios[m] { m = b }  b = b + 1 }
+			if m != a { tu := urls[a]
+				urls[a] = urls[m]
+				urls[m] = tu
+				tp := prios[a]
+				prios[a] = prios[m]
+				prios[m] = tp }
+			a = a + 1 }
+		files = append(files, MFile{name: name, size: size, algo: algo, want: want, urls: urls, skipped: skipped}) } }

@@ -3,7 +3,7 @@
 // State lives ON DISK: <dest>.part holds the bytes received so far, so its size IS
 // the resume offset. No journal to corrupt; kill -9 loses at most one buffer.
 
-type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string  segments int  conns int  verified int }
+type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string  segments int  conns int  verified int  name string }
 
 var CHUNK_FLUSH = 1048576
 var HASH_MEM_MAX = 268435456
@@ -19,6 +19,14 @@ func url_origin(u) (o) { o = ""
 func resolve_loc(base, loc) (u) { u = loc
 	if index(loc, "://") >= 0 { return u }
 	if has_prefix(loc, "/") { u = url_origin(base) + loc } else { u = "" } }
+
+// cd_name extracts filename="x" from a Content-Disposition value, reduced to one safe segment.
+func cd_name(v) (n) { n = ""
+	i := index(v, "filename=\"")
+	if i < 0 { return n }
+	rest := substr(v, i + 10, len(v))
+	e := index(rest, "\"")
+	if e > 0 { n = safe_name(substr(rest, 0, e)) } }
 
 // default file name: last path segment without query/fragment
 func name_from_url(u) (n) { n = "download"
@@ -42,14 +50,17 @@ func content_range_total(v) (t) { t = -1
 
 // hash_file returns the lowercase sha256 of a file. Small files are hashed in-process;
 // big ones shell out to sha256sum because machin has no incremental hash yet.
-func hash_file(path) (hex) { hex = ""
+func hash_file(path, algo) (hex) { hex = ""
 	n := file_size(path)
 	if n < 0 { return hex }
-	if n <= HASH_MEM_MAX { hex = to_hex(sha256_bytes(read_file_bytes(path)))  return hex }
-	code, out, err := exec("sha256sum " + sq(path))
-	if code == 0 { hex = substr(out, 0, 64) } }
+	if n <= HASH_MEM_MAX { if algo == "sha1" { hex = to_hex(sha1_bytes(read_file_bytes(path))) } else { hex = to_hex(sha256_bytes(read_file_bytes(path))) }
+		return hex }
+	tool := "sha256sum"
+	if algo == "sha1" { tool = "sha1sum" }
+	code, out, err := exec(tool + " " + sq(path))
+	if code == 0 { hex = substr(out, 0, index(out, " ")) } }
 
-func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg, segments: 0, conns: 0, verified: 0} }
+func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg, segments: 0, conns: 0, verified: 0, name: ""} }
 
 func status_failure(st) (f) { f = fetch_fail(EXIT_EXTERNAL, "http_error", "server answered HTTP " + str(st))
 	if st == 404 { f = fetch_fail(EXIT_NOTFOUND, "not_found", "server answered HTTP 404") }
@@ -77,7 +88,9 @@ func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 	hops := 0
 	for 1 == 1 {
 		hdrs := []string{}
-		if start > 0 { hdrs = append(hdrs, "Range: bytes=" + str(start) + "-") }
+		if start > 0 { hdrs = append(hdrs, "Range: bytes=" + str(start) + "-")
+			tag := trim(read_file(dest + ".etag"))
+			if tag != "" { hdrs = append(hdrs, "If-Range: " + tag) } }
 		h, ok := hs_open("GET", cur, hdrs, "")
 		if ok == 0 { return fetch_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
 		st := hs_status(h)
@@ -102,6 +115,9 @@ func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 		resumed := 0
 		if st == 206 { resumed = start }
 		if st == 200 && start > 0 { start = 0  remove(part) }
+		et := hs_header(h, "ETag")
+		if et != "" { write_file(dest + ".etag", et) }
+		cdname := cd_name(hs_header(h, "Content-Disposition"))
 		clen := parse_int(hs_header(h, "Content-Length"))
 		total := -1
 		if hs_header(h, "Content-Length") != "" { total = start + clen }
@@ -127,21 +143,28 @@ func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 			got = got + len(buf) }
 		if total >= 0 && got < total { return fetch_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
 		if got == 0 { if file_size(part) < 0 { write_file_bytes(part, bytes("")) } }
-		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: 1, conns: 1, verified: 0}
+		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: 1, conns: 1, verified: 0, name: cdname}
 		return f
 	} }
 
-type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string  limit int }
+type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string  limit int  algo string  autoname int }
 
 // execute is the whole pipeline for one download: fetch, hash, verify, move into place.
 // It never exits: callers (one-shot get, the task runner) decide what to do with the result.
 func execute(o) (r) { if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
 	r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl, o.limit)
 	if r.ok == 0 { return r }
-	sha := hash_file(o.out + ".part")
+	algo := o.algo
+	if algo == "" { algo = "sha256" }
+	sha := hash_file(o.out + ".part", algo)
 	if sha == "" { sha = "unavailable" }
 	if o.want != "" { if sha != o.want { remove(o.out + ".part")
-			return fetch_fail(EXIT_INTEGRITY, "checksum_mismatch", "sha256 is " + sha + ", wanted " + o.want + "; the partial file was deleted") } }
-	if mv(o.out + ".part", o.out) == 0 { return fetch_fail(EXIT_INTERNAL, "rename_failed", "cannot move " + o.out + ".part into place") }
+			remove(o.out + ".etag")
+			return fetch_fail(EXIT_INTEGRITY, "checksum_mismatch", algo + " is " + sha + ", wanted " + o.want + "; the partial file was deleted") } }
+	final := o.out
+	if o.autoname == 1 { if r.name != "" { final = dirname(o.out) + "/" + r.name } }
+	if mv(o.out + ".part", final) == 0 { return fetch_fail(EXIT_INTERNAL, "rename_failed", "cannot move " + o.out + ".part into place") }
+	remove(o.out + ".etag")
+	r.path = final
 	r.sha = sha
 	if o.want != "" { r.verified = 1 } }

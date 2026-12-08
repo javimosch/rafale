@@ -72,6 +72,41 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M5: integrity, metalink, etag, content-disposition ----
+SHA1=$(python3 -c "
+d=bytes((i*7+3)%256 for i in range(3_000_000))
+import hashlib;print(hashlib.sha1(d).hexdigest())")
+SHA2=$(python3 -c "
+d=bytes((i*7+3)%256 for i in range(3_000_000))[::-1]
+import hashlib;print(hashlib.sha256(d).hexdigest())")
+out=$($R get $U/f.bin --out $W/a1.bin --sha1 $SHA1 --quiet); ck "sha1 verified" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["verified"])')" True
+$R get $U/f.bin --out $W/a2.bin --checksum sha-256=$SHA --quiet >/dev/null; ck "--checksum sha-256" $? 0
+$R get $U/f.bin --out $W/a3.bin --checksum md5=00 --quiet >/dev/null 2>&1; ck "md5 refused -> 85" $? 85
+$R get $U/f.bin --out $W/a4.bin --sha1 $(printf '0%.0s' {1..40}) --quiet >/dev/null 2>&1; ck "sha1 mismatch -> 93" $? 93
+cat > $W/t.meta4 <<EOF2
+<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+ <file name="../evil/ml.bin"><size>3000000</size>
+  <hash type="md5">00000000000000000000000000000000</hash>
+  <hash type="sha-256">$SHA</hash>
+  <url priority="2">$U/f.bin</url>
+  <url priority="1">http://127.0.0.1:1/dead.bin</url>
+  <url priority="3">ftp://example.com/skip.bin</url>
+ </file>
+</metalink>
+EOF2
+out=$($R get $W/t.meta4 --dir $W --quiet -x 2 --segment-size 1m); rc=$?
+ck "metalink exit" $rc 0
+ck "metalink name sanitised + verified" "$(echo "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["path"].split("/")[-1],d["verified"])')" "ml.bin True"
+ck "metalink file there" "$(sha256sum $W/ml.bin | cut -c1-64)" $SHA
+out=$($R get $U/cd --dir $W --quiet); ck "content-disposition name (path traversal stripped)" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["path"].split("/")[-1])')" named.bin
+ck "cd file in dir" "$([ -f $W/named.bin ] && echo yes)" yes
+# resume validated by ETag: same etag resumes, changed etag restarts
+head -c 1048576 $W/f.bin > $W/e1.bin.part; printf 'v2 3000000 1048576 "v1"\n0\n' > $W/e1.bin.rafale
+out=$($R get "$U/ver?v=1" --out $W/e1.bin -x 2 --segment-size 1m --sha256 $SHA --quiet); ck "etag same -> resumed" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["resumed_from"])')" 1048576
+head -c 1048576 $W/f.bin > $W/e2.bin.part; printf 'v2 3000000 1048576 "v1"\n0\n' > $W/e2.bin.rafale
+out=$($R get "$U/ver?v=2" --out $W/e2.bin -x 2 --segment-size 1m --sha256 $SHA2 --quiet); ck "etag changed -> restarted, new bytes verified" "$(echo "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["resumed_from"],d["verified"])')" "0 True"
+
 # ---- M4: limits ----
 t0=$(date +%s%N); $R get $U/f.bin --out $W/lim.bin -x 3 --segment-size 1m --limit 1m --sha256 $SHA --quiet >/dev/null 2>&1; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 ck "limited exit" $rc 0
