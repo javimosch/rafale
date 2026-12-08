@@ -58,7 +58,18 @@ func status_failure(st) (f) { f = fetch_fail(EXIT_EXTERNAL, "http_error", "serve
 	if st == 403 { f = fetch_fail(EXIT_AUTH, "forbidden", "server answered HTTP 403") } }
 
 // fetch_one downloads url to dest via dest.part, resuming if a part exists.
-func fetch_one(url, dest, maxredir, quiet) (f) { part := dest + ".part"
+// throttle sleeps so that `sent` bytes since t0 never run ahead of rate bytes/s (0 = unlimited).
+func throttle(t0, sent, rate) { if rate > 0 { need := sent * 1000 / rate
+		el := now_ms() - t0
+		if need > el { sleep(need - el) } } }
+
+func backoff(attempt) { d := 200
+	i := 0
+	for i < attempt { d = d * 2  i = i + 1 }
+	if d > 5000 { d = 5000 }
+	sleep(d) }
+
+func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 	t0 := now_ms()
 	start := 0
 	if file_size(part) > 0 { start = file_size(part) }
@@ -98,8 +109,10 @@ func fetch_one(url, dest, maxredir, quiet) (f) { part := dest + ".part"
 		buf := bytes("")
 		last := now_ms()
 		chunk, more := hs_read_bin(h)
+		thr0 := now_ms()
 		for more == 1 {
 			buf = bytes_concat(buf, chunk)
+			throttle(thr0, got - start + len(buf), rate)
 			if len(buf) >= CHUNK_FLUSH {
 				if write_file_at(part, got, buf) < 0 { hs_close(h)  return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
 				got = got + len(buf)
@@ -118,12 +131,12 @@ func fetch_one(url, dest, maxredir, quiet) (f) { part := dest + ".part"
 		return f
 	} }
 
-type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string }
+type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string  limit int }
 
 // execute is the whole pipeline for one download: fetch, hash, verify, move into place.
 // It never exits: callers (one-shot get, the task runner) decide what to do with the result.
 func execute(o) (r) { if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
-	r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl)
+	r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl, o.limit)
 	if r.ok == 0 { return r }
 	sha := hash_file(o.out + ".part")
 	if sha == "" { sha = "unavailable" }

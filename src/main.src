@@ -10,9 +10,11 @@ func opts_from(a, url) (o) { want := to_lower(flag_val(a, "--sha256", ""))
 	for _, m := range flag_all(a, "--mirror") { urls = append(urls, m) }
 	conns := parse_int(flag_val(a, "-x", flag_val(a, "--connections", "4")))
 	if conns < 1 { fail(EXIT_VALUE, "bad_connections", "-x must be >= 1", []string{}) }
+	maxhost := parse_int(flag_val(a, "--max-conn-per-host", "16"))
+	if conns > maxhost { conns = maxhost }
 	segsize := parse_size(flag_val(a, "--segment-size", "4M"), 4194304)
 	if segsize < 65536 { fail(EXIT_VALUE, "bad_segment_size", "--segment-size must be >= 64k", []string{}) }
-	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: ""} }
+	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0)} }
 
 func result_json(url, r) (j) { verified := "false"
 	if r.verified == 1 { verified = "true" }

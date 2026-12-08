@@ -51,7 +51,7 @@ func probe_url(url, maxredir) (p) { cur := url
 	} }
 
 // seg_fetch returns "" on success, else a short error. Exactly b-a+1 bytes or it fails.
-func seg_fetch(url, part, a, b) (err) { err = ""
+func seg_fetch(url, part, a, b, rate) (err) { err = ""
 	h, ok := hs_open("GET", url, []string{"Range: bytes=" + str(a) + "-" + str(b)}, "")
 	if ok == 0 { return "connect" }
 	if hs_status(h) != 206 { st := hs_status(h)
@@ -61,8 +61,10 @@ func seg_fetch(url, part, a, b) (err) { err = ""
 	got := 0
 	buf := bytes("")
 	chunk, more := hs_read_bin(h)
+	thr0 := now_ms()
 	for more == 1 {
 		buf = bytes_concat(buf, chunk)
+		throttle(thr0, got + len(buf), rate)
 		if len(buf) >= CHUNK_FLUSH { if write_file_at(part, a + got, buf) < 0 { hs_close(h)  return "write" }
 			got = got + len(buf)
 			buf = bytes("") }
@@ -73,7 +75,7 @@ func seg_fetch(url, part, a, b) (err) { err = ""
 		got = got + len(buf) }
 	if got != need { return "short " + str(got) + "/" + str(need) } }
 
-func seg_worker(mirrors, part, total, segsize, retries, ctl, work, res) { for 1 == 1 {
+func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, work, res) { for 1 == 1 {
 		idx := <-work
 		if idx < 0 { return }
 		if ctl != "" { if file_size(ctl) >= 0 { res <- str(idx) + "|2|paused"  continue } }
@@ -84,8 +86,9 @@ func seg_worker(mirrors, part, total, segsize, retries, ctl, work, res) { for 1 
 		last := ""
 		done := 0
 		for attempt <= retries { if done == 0 { m := mirrors[(idx + attempt) % len(mirrors)]
-				last = seg_fetch(m, part, a, b)
-				if last == "" { done = 1 } else { attempt = attempt + 1 } }
+				last = seg_fetch(m, part, a, b, rate)
+				if last == "" { done = 1 } else { backoff(attempt)
+					attempt = attempt + 1 } }
 			if done == 1 { attempt = retries + 1 } }
 		if done == 1 { res <- str(idx) + "|1|" } else { res <- str(idx) + "|0|" + last } } }
 
@@ -102,7 +105,7 @@ func load_state(sf, total, segsize, nseg) (done) { done = []int{}
 			if k >= 0 { if k < nseg { done[k] = 1 } } }
 		j = j + 1 } }
 
-func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl) (f) { t0 := now_ms()
+func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, limit) (f) { t0 := now_ms()
 	part := dest + ".part"
 	sf := dest + ".rafale"
 	mirrors := []string{}
@@ -117,7 +120,12 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl) (f)
 			mirrors = append(mirrors, p.final) }
 		i = i + 1 }
 	if ranges == 0 || total < 0 || total <= segsize || conns <= 1 {
-		return fetch_one(mirrors[0], dest, maxredir, quiet) }
+		f = fetch_one(mirrors[0], dest, maxredir, quiet, limit)
+		att := 0
+		for f.ok == 0 && att < retries && f.code >= 100 && f.code < 110 { backoff(att)
+			att = att + 1
+			f = fetch_one(mirrors[0], dest, maxredir, quiet, limit) }
+		return f }
 	nseg := (total + segsize - 1) / segsize
 	done := load_state(sf, total, segsize, nseg)
 	resumed := 0
@@ -125,12 +133,13 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl) (f)
 		write_file(sf, "v1 " + str(total) + " " + str(segsize) + "\n")
 		done = load_state(sf, total, segsize, nseg) } else { i = 0
 		for i < nseg { if done[i] == 1 { resumed = resumed + 1 }  i = i + 1 } }
+	if file_size(part) < 0 { write_file(part, "") }
 	work := make(chan int)
 	res := make(chan string)
 	nw := conns
 	if nw > nseg { nw = nseg }
 	i = 0
-	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, ctl, work, res)  i = i + 1 }
+	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, ctl, limit / nw, work, res)  i = i + 1 }
 	pending := 0
 	i = 0
 	for i < nseg { if done[i] == 0 { work <- i  pending = pending + 1 }  i = i + 1 }

@@ -72,6 +72,14 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M4: limits ----
+t0=$(date +%s%N); $R get $U/f.bin --out $W/lim.bin -x 3 --segment-size 1m --limit 1m --sha256 $SHA --quiet >/dev/null 2>&1; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+ck "limited exit" $rc 0
+ck "limit slows segmented (>=2000ms, <9000ms)" "$([ $ms -ge 2000 ] && [ $ms -lt 9000 ] && echo yes || echo "no:$ms")" yes
+t0=$(date +%s%N); $R get $U/f.bin --out $W/lim1.bin -x 1 --limit 2m --quiet >/dev/null 2>&1; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+ck "limit slows single stream (>=1000ms, <6000ms)" "$([ $ms -ge 1000 ] && [ $ms -lt 6000 ] && echo yes || echo "no:$ms")" yes
+ck "conn cap" "$($R get $U/f.bin --out $W/cap.bin -x 8 --max-conn-per-host 2 --segment-size 1m --quiet | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["connections"])')" 2
+
 # ---- M3: daemon ----
 export RAFALE_HOME=$W/dhome; DP=$((40000 + RANDOM % 20000))
 out=$($R daemon start --port $DP); ck "daemon start" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["daemon"])')" started
