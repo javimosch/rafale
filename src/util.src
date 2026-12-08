@@ -31,6 +31,10 @@ func basename(p) (b) { b = p
 	for i >= 0 { if substr(p, i, i + 1) == "/" { b = substr(p, i + 1, len(p))  return b }
 		i = i - 1 } }
 
+// mkdir_private creates p readable only by the owner (task records hold credentials).
+func mkdir_private(p) (ok) { ok = 1
+	if system("mkdir -p -m 700 " + sq(p)) != 0 { ok = 0 } }
+
 func mkdir_p(p) (ok) { ok = 1
 	if p == "" { return ok }
 	if system("mkdir -p " + sq(p)) != 0 { ok = 0 } }

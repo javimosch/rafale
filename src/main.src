@@ -23,7 +23,7 @@ func one_opts(a, urls, out, algo, want, autoname) (o) { conns := parse_int(flag_
 	if conns > maxhost { conns = maxhost }
 	segsize := parse_size(flag_val(a, "--segment-size", "4M"), 4194304)
 	if segsize < 65536 { fail(EXIT_VALUE, "bad_segment_size", "--segment-size must be >= 64k", []string{}) }
-	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0), algo: algo, autoname: autoname, kind: "http", extra: "", engine: flag_val(a, "--engine", "")} }
+	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0), algo: algo, autoname: autoname, kind: "http", extra: "", engine: flag_val(a, "--engine", ""), net: net_from(a, urls[0])} }
 
 // opts_list_from turns the first argument into one Opts per file: a plain URL gives one, a
 // Metalink (.meta4 URL or local file) gives one per <file>.
@@ -59,7 +59,7 @@ func opts_list_from(a, url) (os) { os = []Opts{}
 		to.extra = targs
 		os = append(os, to)
 		return os }
-	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// (and .meta4) are supported so far", []string{"rafale get https://..."}) }
+	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false && has_prefix(url, "ftp://") == false { fail(EXIT_VALUE, "unsupported_scheme", "supported: http://, https://, ftp://, magnet:, .torrent, .meta4", []string{"rafale get https://..."}) }
 	urls := []string{url}
 	for _, m := range extra { urls = append(urls, m) }
 	out := flag_val(a, "--out", "")

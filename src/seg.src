@@ -21,10 +21,10 @@ func parse_size(s, dflt) (n) { n = dflt
 func probe_fail(code, etype, msg) (p) { p = Probe{ok: 0, total: -1, ranges: 0, final: "", code: code, etype: etype, msg: msg, etag: "", name: ""} }
 
 // probe_url asks for byte 0 only: a 206 proves Range works AND reveals the total size.
-func probe_url(url, maxredir) (p) { cur := url
+func probe_url(url, maxredir, net) (p) { cur := url
 	hops := 0
 	for 1 == 1 {
-		h, ok := hs_open("GET", cur, []string{"Range: bytes=0-0"}, "")
+		h, ok := rs_open("GET", cur, concat_s([]string{"Range: bytes=0-0"}, hdrs_for(net, cur)), "", net.proxy)
 		if ok == 0 { return probe_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
 		st := hs_status(h)
 		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
@@ -55,8 +55,8 @@ func probe_url(url, maxredir) (p) { cur := url
 	} }
 
 // seg_fetch returns "" on success, else a short error. Exactly b-a+1 bytes or it fails.
-func seg_fetch(url, part, a, b, rate) (err) { err = ""
-	h, ok := hs_open("GET", url, []string{"Range: bytes=" + str(a) + "-" + str(b)}, "")
+func seg_fetch(url, part, a, b, rate, net) (err) { err = ""
+	h, ok := rs_open("GET", url, concat_s([]string{"Range: bytes=" + str(a) + "-" + str(b)}, hdrs_for(net, url)), "", net.proxy)
 	if ok == 0 { return "connect" }
 	if hs_status(h) != 206 { st := hs_status(h)
 		hs_close(h)
@@ -79,7 +79,7 @@ func seg_fetch(url, part, a, b, rate) (err) { err = ""
 		got = got + len(buf) }
 	if got != need { return "short " + str(got) + "/" + str(need) } }
 
-func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, work, res) { for 1 == 1 {
+func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, net, work, res) { for 1 == 1 {
 		idx := <-work
 		if idx < 0 { return }
 		if ctl != "" { if file_size(ctl) >= 0 { res <- str(idx) + "|2|paused"  continue } }
@@ -90,7 +90,7 @@ func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, work, res) { 
 		last := ""
 		done := 0
 		for attempt <= retries { if done == 0 { m := mirrors[(idx + attempt) % len(mirrors)]
-				last = seg_fetch(m, part, a, b, rate)
+				last = seg_fetch(m, part, a, b, rate, net)
 				if last == "" { done = 1 } else { backoff(attempt)
 					attempt = attempt + 1 } }
 			if done == 1 { attempt = retries + 1 } }
@@ -109,7 +109,7 @@ func load_state(sf, total, segsize, nseg, etag) (done) { done = []int{}
 			if k >= 0 { if k < nseg { done[k] = 1 } } }
 		j = j + 1 } }
 
-func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, limit) (f) { t0 := now_ms()
+func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, limit, net) (f) { t0 := now_ms()
 	part := dest + ".part"
 	sf := dest + ".rafale"
 	mirrors := []string{}
@@ -119,7 +119,7 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 	total := -1
 	ranges := 1
 	i := 0
-	for i < len(urls) { p := probe_url(urls[i], maxredir)
+	for i < len(urls) { p := probe_url(urls[i], maxredir, net)
 		if p.ok == 0 { if firsterr.code == 0 { firsterr = p } }
 		if p.ok == 1 { if p.ranges == 0 { ranges = 0 }
 			if total >= 0 { if p.total >= 0 { if p.total != total { return fetch_fail(EXIT_CONFLICT, "mirror_mismatch", "mirrors disagree on size: " + str(total) + " vs " + str(p.total)) } } }
@@ -130,12 +130,12 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 		i = i + 1 }
 	if len(mirrors) == 0 { return fetch_fail(firsterr.code, firsterr.etype, firsterr.msg) }
 	if ranges == 0 || total < 0 || total <= segsize || conns <= 1 {
-		f = fetch_one(mirrors[0], dest, maxredir, quiet, limit)
+		f = fetch_one(mirrors[0], dest, maxredir, quiet, limit, net)
 		if f.ok == 1 { if f.name == "" { f.name = cdname } }
 		att := 0
 		for f.ok == 0 && att < retries && f.code >= 100 && f.code < 110 { backoff(att)
 			att = att + 1
-			f = fetch_one(mirrors[0], dest, maxredir, quiet, limit)
+			f = fetch_one(mirrors[0], dest, maxredir, quiet, limit, net)
 		if f.ok == 1 { if f.name == "" { f.name = cdname } } }
 		return f }
 	nseg := (total + segsize - 1) / segsize
@@ -151,7 +151,7 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 	nw := conns
 	if nw > nseg { nw = nseg }
 	i = 0
-	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, ctl, limit / nw, work, res)  i = i + 1 }
+	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, ctl, limit / nw, net, work, res)  i = i + 1 }
 	pending := 0
 	i = 0
 	for i < nseg { if done[i] == 0 { work <- i  pending = pending + 1 }  i = i + 1 }

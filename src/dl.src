@@ -70,6 +70,10 @@ func status_failure(st) (f) { f = fetch_fail(EXIT_EXTERNAL, "http_error", "serve
 
 // fetch_one downloads url to dest via dest.part, resuming if a part exists.
 // throttle sleeps so that `sent` bytes since t0 never run ahead of rate bytes/s (0 = unlimited).
+func concat_s(a, b) (c) { c = []string{}
+	for _, x := range a { c = append(c, x) }
+	for _, y := range b { c = append(c, y) } }
+
 func throttle(t0, sent, rate) { if rate > 0 { need := sent * 1000 / rate
 		el := now_ms() - t0
 		if need > el { sleep(need - el) } } }
@@ -80,7 +84,7 @@ func backoff(attempt) { d := 200
 	if d > 5000 { d = 5000 }
 	sleep(d) }
 
-func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
+func fetch_one(url, dest, maxredir, quiet, rate, net) (f) { part := dest + ".part"
 	t0 := now_ms()
 	start := 0
 	if file_size(part) > 0 { start = file_size(part) }
@@ -91,7 +95,7 @@ func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 		if start > 0 { hdrs = append(hdrs, "Range: bytes=" + str(start) + "-")
 			tag := trim(read_file(dest + ".etag"))
 			if tag != "" { hdrs = append(hdrs, "If-Range: " + tag) } }
-		h, ok := hs_open("GET", cur, hdrs, "")
+		h, ok := rs_open("GET", cur, concat_s(hdrs, hdrs_for(net, cur)), "", net.proxy)
 		if ok == 0 { return fetch_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
 		st := hs_status(h)
 		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
@@ -147,13 +151,13 @@ func fetch_one(url, dest, maxredir, quiet, rate) (f) { part := dest + ".part"
 		return f
 	} }
 
-type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string  limit int  algo string  autoname int  kind string  extra string  engine string }
+type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string  limit int  algo string  autoname int  kind string  extra string  engine string  net Net }
 
 // execute is the whole pipeline for one download: fetch, hash, verify, move into place.
 // It never exits: callers (one-shot get, the task runner) decide what to do with the result.
 func execute(o) (r) { if o.kind == "torrent" { return torrent_execute(o) }
 	if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
-	r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl, o.limit)
+	if has_prefix(to_lower(o.urls[0]), "ftp://") { r = ftp_fetch(o.urls[0], o.out, o.quiet, o.limit, o.net) } else { r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl, o.limit, o.net) }
 	if r.ok == 0 { return r }
 	algo := o.algo
 	if algo == "" { algo = "sha256" }

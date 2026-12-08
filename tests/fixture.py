@@ -6,7 +6,23 @@ DATA2 = DATA[::-1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
+    def do_CONNECT(self):
+        open(os.environ.get("CONNECT_LOG", "/dev/null"), "a").write("connect:" + self.path + "\n")
+        self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers()
     def do_GET(self):
+        if self.path.startswith("http://"):  # proxy absolute-form
+            self.path = "/" + self.path.split("/", 3)[3]
+            open(os.environ.get("CONNECT_LOG", "/dev/null"), "a").write("proxied:" + self.path + "\n")
+        if self.path == "/xredir":
+            self.send_response(302); self.send_header("Location", "http://localhost:%d/auth" % self.server.server_port); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.path == "/basic":
+            ok = self.headers.get("Authorization") == "Basic dTpw"
+            self.send_response(200 if ok else 401); body = b"basic-ok" if ok else b""
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+        if self.path == "/auth":
+            ok = (self.headers.get("Authorization") == "Bearer s3cr3t" and self.headers.get("Cookie") == "sid=abc" and self.headers.get("X-Test") == "1")
+            self.send_response(200 if ok else 401); body = b"secret-data" if ok else b""
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         if self.path == "/redir":
             self.send_response(302); self.send_header("Location", "/f.bin"); self.send_header("Content-Length", "0"); self.end_headers(); return
         base = self.path.split("?")[0]

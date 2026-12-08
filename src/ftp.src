@@ -1,0 +1,112 @@
+// M7: read-only FTP (RFC 959): USER/PASS, TYPE I, SIZE, PASV, REST (resume), RETR. One control
+// connection and one passive data connection, so no segments and no mirrors. Plain FTP carries
+// no integrity: pass --sha256 to get verified:true. FTPS/SFTP are out of scope.
+
+type FtpUrl struct { ok int  host string  port int  user string  pass string  path string }
+
+func ftp_url(u) (r) { r = FtpUrl{ok: 0, host: "", port: 21, user: "anonymous", pass: "rafale@", path: ""}
+	if has_prefix(to_lower(u), "ftp://") == false { return r }
+	rest := substr(u, 6, len(u))
+	sl := index(rest, "/")
+	if sl < 0 { return r }
+	auth := substr(rest, 0, sl)
+	r.path = replace(substr(rest, sl, len(rest)), "%20", " ")
+	at := -1
+	i := 0
+	for i < len(auth) { if substr(auth, i, i + 1) == "@" { at = i }  i = i + 1 }
+	hp := auth
+	if at >= 0 { ui := substr(auth, 0, at)
+		hp = substr(auth, at + 1, len(auth))
+		c := index(ui, ":")
+		if c >= 0 { r.user = substr(ui, 0, c)
+			r.pass = substr(ui, c + 1, len(ui)) } else { r.user = ui } }
+	c2 := index(hp, ":")
+	if c2 >= 0 { r.host = substr(hp, 0, c2)
+		r.port = parse_int(substr(hp, c2 + 1, len(hp))) } else { r.host = hp }
+	if r.host != "" && r.port > 0 && contains(r.path, "\r") == false && contains(r.path, "\n") == false { r.ok = 1 } }
+
+// ftp_reply reads one (possibly multi-line) reply -> (code, text).
+func ftp_reply(fd) (code, text) { code = 0
+	text = ""
+	n := 0
+	for n < 64 { chunk := read(fd)
+		if chunk == "" { return code, text }
+		text = text + chunk
+		n = n + 1
+		lines := split(text, "\n")
+		last := ""
+		k := len(lines) - 1
+		for k >= 0 { if trim(lines[k]) != "" { last = trim(lines[k])  break }
+			k = k - 1 }
+		if len(last) >= 4 { if substr(last, 3, 4) == " " { c := parse_int(substr(last, 0, 3))
+				if c > 0 { code = c  return code, text } } } } }
+
+func ftp_cmd(fd, c) (code, text) { write(fd, c + "\r\n")
+	code, text = ftp_reply(fd) }
+
+func ftp_fail(code, etype, msg) (f) { f = fetch_fail(code, etype, msg) }
+
+func ftp_fetch(url, dest, quiet, limit, net) (f) { t0 := now_ms()
+	u := ftp_url(url)
+	if u.ok == 0 { return ftp_fail(EXIT_VALUE, "bad_url", "unusable ftp URL") }
+	for _, s := range net.secret { if has_prefix(s, "Authorization: Basic ") { up := bytes_str(base64_decode_bytes(substr(s, 21, len(s))))
+			c := index(up, ":")
+			if c >= 0 { u.user = substr(up, 0, c)
+				u.pass = substr(up, c + 1, len(up)) } } }
+	part := dest + ".part"
+	fd := dial(u.host, u.port)
+	if fd < 0 { return ftp_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + u.host + ":" + str(u.port)) }
+	socket_timeout(fd, 15000)
+	code, _ := ftp_reply(fd)
+	if code != 220 { close(fd)  return ftp_fail(EXIT_EXTERNAL, "ftp_banner", "unexpected banner " + str(code)) }
+	code, _ = ftp_cmd(fd, "USER " + u.user)
+	if code == 331 { code, _ = ftp_cmd(fd, "PASS " + u.pass) }
+	if code != 230 { close(fd)  return ftp_fail(EXIT_AUTH, "ftp_login", "login refused (" + str(code) + ")") }
+	code, _ = ftp_cmd(fd, "TYPE I")
+	code, text := ftp_cmd(fd, "SIZE " + u.path)
+	total := -1
+	if code == 213 { total = parse_int(trim(substr(text, 4, len(text)))) }
+	if code == 550 { close(fd)  return ftp_fail(EXIT_NOTFOUND, "not_found", "no such file: " + u.path) }
+	start := 0
+	if file_size(part) > 0 { start = file_size(part) }
+	if total >= 0 && start > total { remove(part)  start = 0 }
+	code, text = ftp_cmd(fd, "PASV")
+	if code != 227 { close(fd)  return ftp_fail(EXIT_EXTERNAL, "ftp_pasv", "PASV refused (" + str(code) + ")") }
+	lp := index(text, "(")
+	rp := index(text, ")")
+	if lp < 0 || rp < lp { close(fd)  return ftp_fail(EXIT_EXTERNAL, "ftp_pasv", "unparseable PASV reply") }
+	nums := split(substr(text, lp + 1, rp), ",")
+	if len(nums) != 6 { close(fd)  return ftp_fail(EXIT_EXTERNAL, "ftp_pasv", "unparseable PASV reply") }
+	// the data host is the control host: never trust an address the server names (bounce attack)
+	dport := parse_int(nums[4]) * 256 + parse_int(nums[5])
+	resumed := 0
+	if start > 0 { code, _ = ftp_cmd(fd, "REST " + str(start))
+		if code == 350 { resumed = start } else { start = 0
+			remove(part) } }
+	dfd := dial(u.host, dport)
+	if dfd < 0 { close(fd)  return ftp_fail(EXIT_NETWORK, "data_connect_failed", "cannot open the data connection") }
+	socket_timeout(dfd, 15000)
+	code, _ = ftp_cmd(fd, "RETR " + u.path)
+	if code != 150 && code != 125 { close(dfd)
+		close(fd)
+		if code == 550 { return ftp_fail(EXIT_NOTFOUND, "not_found", "no such file: " + u.path) }
+		return ftp_fail(EXIT_EXTERNAL, "ftp_retr", "RETR refused (" + str(code) + ")") }
+	if file_size(part) < 0 { write_file(part, "") }
+	got := start
+	buf := bytes("")
+	thr0 := now_ms()
+	chunk := read_bytes(dfd)
+	for len(chunk) > 0 { buf = bytes_concat(buf, chunk)
+		throttle(thr0, got - start + len(buf), limit)
+		if len(buf) >= CHUNK_FLUSH { write_file_at(part, got, buf)
+			got = got + len(buf)
+			buf = bytes("") }
+		chunk = read_bytes(dfd) }
+	close(dfd)
+	if len(buf) > 0 { write_file_at(part, got, buf)
+		got = got + len(buf) }
+	code, _ = ftp_reply(fd)
+	code, _ = ftp_cmd(fd, "QUIT")
+	close(fd)
+	if total >= 0 && got < total { return ftp_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
+	f = Fetch{ok: 1, status: 226, path: dest, bytes: got, resumed: resumed, final_url: url, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: 1, conns: 1, verified: 0, name: "", kind: "ftp"} }

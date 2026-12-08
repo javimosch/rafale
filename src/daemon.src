@@ -114,7 +114,7 @@ func api(req, token) (res) { path := req.path
 			wantv := to_lower(r.sha256)
 			if r.sha1 != "" { algov = "sha1"
 				wantv = to_lower(r.sha1) }
-			o := Opts{urls: urls, out: out, want: wantv, maxredir: 10, conns: conns, segsize: seg, retries: retries, quiet: 1, ctl: "", limit: r.limit, algo: algov, autoname: 0, kind: "http", extra: "", engine: ""}
+			o := Opts{urls: urls, out: out, want: wantv, maxredir: 10, conns: conns, segsize: seg, retries: retries, quiet: 1, ctl: "", limit: r.limit, algo: algov, autoname: 0, kind: "http", extra: "", engine: "", net: Net{plain: []string{}, secret: []string{}, authhost: url_host(r.url), proxy: ""}}
 			id := enqueue(o)
 			return ok_json("{\"ok\":true,\"id\":\"" + id + "\",\"state\":\"queued\"}") }
 		rows := []string{}

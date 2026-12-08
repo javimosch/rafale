@@ -72,6 +72,40 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M7: headers, cookies, auth, proxy ----
+H="--header X-Test:\ 1"
+$R get $U/auth --out $W/au0.bin --quiet >/dev/null 2>&1; ck "no creds -> 90" $? 90
+out=$($R get $U/auth --out $W/au1.bin --header "X-Test: 1" --bearer s3cr3t --cookie sid=abc --quiet); ck "headers+bearer+cookie" "$(cat $W/au1.bin)" secret-data
+printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tsid\tabc\n' > $W/cj.txt
+$R get $U/auth --out $W/au2.bin --header "X-Test: 1" --bearer s3cr3t --load-cookies $W/cj.txt --quiet >/dev/null; ck "netscape cookie jar" "$(cat $W/au2.bin)" secret-data
+printf 'machine 127.0.0.1 login u password p\n' > $W/netrc; HOME=$W/nh; mkdir -p $W/nh; cp $W/netrc $W/nh/.netrc
+HOME=$W/nh $R get $U/basic --out $W/au3.bin --netrc --quiet >/dev/null 2>&1; ck "netrc supplies basic auth" "$(cat $W/au3.bin)" basic-ok
+$R get $U/basic --out $W/au3b.bin --user u:p --quiet >/dev/null 2>&1; ck "--user basic auth" "$(cat $W/au3b.bin)" basic-ok
+$R get $U/xredir --out $W/au4.bin --header "X-Test: 1" --bearer s3cr3t --cookie sid=abc --quiet >/dev/null 2>&1; ck "creds NOT sent to another host after redirect -> 90" $? 90
+$R get $U/auth --out $W/au5.bin --header $'X-A: b\r\nX-Evil: 1' --quiet >/dev/null 2>&1; ck "header injection refused -> 85" $? 85
+export RAFALE_HOME=$W/nhome
+sid=$($R add $U/auth --out $W/au6.bin --header "X-Test: 1" --bearer s3cr3t --cookie sid=abc --proxy http://user:pw@127.0.0.1:1 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+st=$($R status $sid)
+ck "secrets redacted in status" "$(echo "$st" | grep -c 's3cr3t\|sid=abc\|pw@')" 0
+ck "redaction marker present" "$(echo "$st" | grep -c redacted)" 1
+ck "ledger dir private" "$(stat -c %a $RAFALE_HOME/tasks)" 700
+$R rm $sid >/dev/null; unset RAFALE_HOME
+export CONNECT_LOG=$W/proxy.log; kill $SP; python3 tests/fixture.py $PORT 2>/dev/null & SP=$!; sleep 0.5
+$R get http://nonexistent.invalid:80/f.bin --out $W/px.bin --proxy $U --sha256 $SHA --quiet >/dev/null 2>&1; ck "http proxy absolute-form" $? 0
+ck "proxy saw request" "$([ $(grep -c 'proxied:/f.bin' $W/proxy.log) -ge 1 ] && echo yes)" yes
+$R get https://secure.invalid/f.bin --out $W/px2.bin --proxy $U --retries 0 --quiet >/dev/null 2>&1; ck "https via CONNECT refused by proxy -> failure" "$([ $? -ne 0 ] && echo yes)" yes
+ck "CONNECT issued for https target" "$(grep -c 'connect:secure.invalid:443' $W/proxy.log)" 1
+
+# ---- M7b: FTP ----
+FP=$((20000 + RANDOM % 20000)); python3 tests/ftpfixture.py $FP 2>/dev/null & FPID=$!; sleep 0.5
+out=$($R get ftp://127.0.0.1:$FP/pub/f.bin --out $W/ftp.bin --sha256 $SHA --quiet); rc=$?
+ck "ftp exit" $rc 0
+ck "ftp verified" "$(echo "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["kind"],d["verified"],d["bytes"])')" "ftp True 3000000"
+head -c 1200000 $W/f.bin > $W/ftpr.bin.part
+out=$($R get ftp://127.0.0.1:$FP/pub/f.bin --out $W/ftpr.bin --sha256 $SHA --quiet); ck "ftp resume (REST)" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["resumed_from"])')" 1200000
+$R get ftp://127.0.0.1:$FP/pub/nope --out $W/ftpn.bin --quiet >/dev/null 2>&1; ck "ftp missing -> 92" $? 92
+kill $FPID 2>/dev/null
+
 # ---- M6: torrent via essaim (local seeder, no network) ----
 ES=${RAFALE_ESSAIM:-$HOME/ai/essaim/essaim}
 if [ -x "$ES" ]; then

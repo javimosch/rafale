@@ -1,0 +1,86 @@
+// M7: request shaping. Headers, cookies, auth, netrc and proxy become a Net value threaded to
+// every request. Secrets (Authorization, Cookie, tokens) are only ever sent to the host of the
+// FIRST url: a redirect or a mirror on another host never sees them. They are stored in the
+// task record (so a resume keeps working) and redacted in everything printed.
+
+type Net struct { plain []string  secret []string  authhost string  proxy string }
+
+func url_host(u) (h) { h = hs_url(u).host }
+
+func hdrs_for(net, url) (hs) { hs = []string{}
+	for _, p := range net.plain { hs = append(hs, p) }
+	if net.authhost != "" { if url_host(url) == net.authhost { for _, s := range net.secret { hs = append(hs, s) } } } }
+
+func is_secret_name(n) (yes) { yes = false
+	l := to_lower(n)
+	if contains(l, "auth") || contains(l, "cookie") || contains(l, "token") || contains(l, "key") || contains(l, "secret") { yes = true } }
+
+func header_ok(line) (ok) { ok = true
+	if contains(line, "\r") || contains(line, "\n") { ok = false }
+	if index(line, ":") < 1 { ok = false } }
+
+func redact(lines) (out) { out = []string{}
+	for _, l := range lines { c := index(l, ":")
+		if c > 0 { out = append(out, substr(l, 0, c) + ": <redacted>") } else { out = append(out, "<redacted>") } } }
+
+// netrc_login finds "machine <host> login <u> password <p>" in ~/.netrc -> "u:p" ("" if none).
+func netrc_login(host) (up) { up = ""
+	p := env("HOME") + "/.netrc"
+	if file_size(p) <= 0 { return up }
+	toks := split(replace(replace(read_file(p), "\n", " "), "\t", " "), " ")
+	i := 0
+	cur := ""
+	u := ""
+	pw := ""
+	for i < len(toks) { t := toks[i]
+		if t == "machine" { if cur == host { if u != "" { up = u + ":" + pw  return up } }
+			cur = ""
+			if i + 1 < len(toks) { cur = toks[i + 1] }
+			u = ""
+			pw = "" }
+		if t == "default" { cur = host }
+		if t == "login" { if i + 1 < len(toks) { u = toks[i + 1] } }
+		if t == "password" { if i + 1 < len(toks) { pw = toks[i + 1] } }
+		i = i + 1 }
+	if cur == host { if u != "" { up = u + ":" + pw } } }
+
+// cookies_for reads a Netscape cookies.txt and returns "a=1; b=2" for the host.
+func cookies_for(path, host) (c) { c = ""
+	if file_size(path) <= 0 { return c }
+	parts := []string{}
+	for _, line := range split(read_file(path), "\n") { if line != "" { if has_prefix(line, "#") == false { f := split(line, "\t")
+				if len(f) >= 7 { d := f[0]
+					if has_prefix(d, ".") { d = substr(d, 1, len(d)) }
+					if host == d || has_suffix_str(host, "." + d) { parts = append(parts, f[5] + "=" + f[6]) } } } } }
+	c = join(parts, "; ") }
+
+func has_suffix_str(s, suf) (yes) { yes = false
+	if len(s) >= len(suf) { if substr(s, len(s) - len(suf), len(s)) == suf { yes = true } } }
+
+func net_from(a, firsturl) (n) { host := url_host(firsturl)
+	n = Net{plain: []string{}, secret: []string{}, authhost: host, proxy: flag_val(a, "--proxy", env("RAFALE_PROXY"))}
+	for _, h := range flag_all(a, "--header") { if header_ok(h) == false { fail(EXIT_VALUE, "bad_header", "a header must be 'Name: value' on one line", []string{}) }
+		if is_secret_name(substr(h, 0, index(h, ":"))) { n.secret = append(n.secret, h) } else { n.plain = append(n.plain, h) } }
+	ua := flag_val(a, "--user-agent", "")
+	if ua != "" { n.plain = append(n.plain, "User-Agent: " + ua) }
+	rf := flag_val(a, "--referer", "")
+	if rf != "" { n.plain = append(n.plain, "Referer: " + rf) }
+	user := flag_val(a, "--user", "")
+	if user == "" { if flag_on(a, "--netrc") == 1 { user = netrc_login(host) } }
+	if user != "" { n.secret = append(n.secret, "Authorization: Basic " + base64_encode(user)) }
+	bt := flag_val(a, "--bearer", "")
+	if bt != "" { n.secret = append(n.secret, "Authorization: Bearer " + bt) }
+	ck := flag_val(a, "--cookie", "")
+	lc := flag_val(a, "--load-cookies", "")
+	if lc != "" { if file_size(lc) < 0 { fail(EXIT_NOTFOUND, "no_such_file", "no cookie file " + lc, []string{}) }
+		c2 := cookies_for(lc, host)
+		if c2 != "" { if ck != "" { ck = ck + "; " + c2 } else { ck = c2 } } }
+	if ck != "" { n.secret = append(n.secret, "Cookie: " + ck) }
+	for _, s := range n.secret { if header_ok(s) == false { fail(EXIT_VALUE, "bad_header", "credentials must not contain newlines", []string{}) } } }
+
+// redact_url hides user:pass@ in a proxy URL.
+func redact_url(u) (r) { r = u
+	i := index(u, "://")
+	if i >= 0 { rest := substr(u, i + 3, len(u))
+		at := index(rest, "@")
+		if at >= 0 { r = substr(u, 0, i + 3) + "<redacted>@" + substr(rest, at + 1, len(rest)) } } }
