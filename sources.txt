@@ -11,5 +11,6 @@ src/meta4.src
 src/seg.src
 src/daemon.src
 src/ledger.src
+src/selfcare.src
 src/guide.src
 src/main.src

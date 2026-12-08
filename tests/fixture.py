@@ -6,6 +6,10 @@ DATA2 = DATA[::-1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); body = self.rfile.read(n)
+        open(os.environ.get("POST_LOG", "/dev/null"), "ab").write(body + b"\n")
+        self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
     def do_CONNECT(self):
         open(os.environ.get("CONNECT_LOG", "/dev/null"), "a").write("connect:" + self.path + "\n")
         self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers()

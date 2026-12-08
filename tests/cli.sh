@@ -3,6 +3,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 R=./rafale; W=$(mktemp -d); PORT=$((20000 + RANDOM % 20000)); fail=0
+export POST_LOG=$W/post.log
 python3 tests/fixture.py $PORT 2>/dev/null & SP=$!
 trap 'kill $SP 2>/dev/null; rm -rf "$W"' EXIT
 sleep 0.5
@@ -72,13 +73,47 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M8: self-care ----
+mkdir -p $W/rel; cp $R $W/rel/rafale-linux-amd64; printf '\0' >> $W/rel/rafale-linux-amd64   # a "newer" build: different bytes
+sha256sum $W/rel/rafale-linux-amd64 | cut -c1-64 > $W/rel/rafale-linux-amd64.sha256
+python3 -m http.server $((PORT+1)) --directory $W/rel --bind 127.0.0.1 >/dev/null 2>&1 & RP=$!; sleep 0.7
+cp $R $W/self; chmod +x $W/self
+ck "update --check says stale" "$(RAFALE_RELEASE_BASE=http://127.0.0.1:$((PORT+1)) $W/self update --check | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["current"])')" False
+ck "update swaps" "$(RAFALE_RELEASE_BASE=http://127.0.0.1:$((PORT+1)) $W/self update | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["updated"])')" True
+ck "updated binary matches release" "$(sha256sum $W/self | cut -c1-64)" "$(cut -c1-64 $W/rel/rafale-linux-amd64.sha256)"
+ck "backup kept" "$([ -f $W/self.bak ] && echo yes)" yes
+ck "now current" "$(RAFALE_RELEASE_BASE=http://127.0.0.1:$((PORT+1)) $W/self update | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["current"])')" True
+echo "tampered" > $W/rel/rafale-linux-amd64.sha256; printf '%064d\n' 0 > $W/rel/rafale-linux-amd64.sha256
+cp $R $W/self2; RAFALE_RELEASE_BASE=http://127.0.0.1:$((PORT+1)) $W/self2 update >/dev/null 2>&1; ck "hash mismatch refused -> 105" $? 105
+ck "binary untouched after refusal" "$(sha256sum $W/self2 | cut -c1-20)" "$(sha256sum $R | cut -c1-20)"
+kill $RP 2>/dev/null
+ck "install" "$($R install --dir $W/bin | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["action"])')" installed
+ck "installed runs" "$($W/bin/rafale version | python3 -c 'import sys,json;print(json.load(sys.stdin)["ok"])')" True
+ck "uninstall" "$($R uninstall --dir $W/bin | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["removed"])')" True
+ck "uninstall twice ok" $($R uninstall --dir $W/bin >/dev/null; echo $?) 0
+FEEDBACK_RELAY=$U/relay $R feedback "segment 3 times out" --kind bug >/dev/null; ck "feedback delivered" "$(grep -c 'segment 3 times out' $W/post.log)" 1
+ck "telemetry off without URL" "$($R telemetry | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["enabled"])')" False
+export RAFALE_HOME=$W/thm; RAFALE_TELEMETRY_URL=$U/tel $R get $U/f.bin --out $W/tel.bin --quiet 2>$W/tel.err >/dev/null; sleep 0.7
+ck "telemetry notice on stderr" "$(grep -c '\[telemetry\]' $W/tel.err)" 2
+ck "telemetry sent" "$(grep -c '"tool":"rafale"' $W/post.log)" 1
+ck "payload is allow-listed, no url/path" "$(grep '"tool":"rafale"' $W/post.log | python3 -c '
+import sys,json
+d=json.loads(sys.stdin.readline())
+ok=set(d)<={"tool","version","event","verb","os","arch","exit_class","install_id","ts"} and "f.bin" not in json.dumps(d) and "127.0.0.1" not in json.dumps(d)
+print(ok, d["verb"], d["exit_class"])')" "True get 0"
+: > $W/post.log; DO_NOT_TRACK=1 RAFALE_TELEMETRY_URL=$U/tel $R get $U/f.bin --out $W/tel2.bin --quiet >/dev/null 2>&1; sleep 0.5
+ck "DO_NOT_TRACK honoured" "$(grep -c rafale $W/post.log)" 0
+: > $W/post.log; CI=1 RAFALE_TELEMETRY_URL=$U/tel $R get $U/f.bin --out $W/tel3.bin --quiet >/dev/null 2>&1; sleep 0.5
+ck "off in CI" "$(grep -c rafale $W/post.log)" 0
+unset RAFALE_HOME
+
 # ---- M7: headers, cookies, auth, proxy ----
 H="--header X-Test:\ 1"
 $R get $U/auth --out $W/au0.bin --quiet >/dev/null 2>&1; ck "no creds -> 90" $? 90
 out=$($R get $U/auth --out $W/au1.bin --header "X-Test: 1" --bearer s3cr3t --cookie sid=abc --quiet); ck "headers+bearer+cookie" "$(cat $W/au1.bin)" secret-data
 printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tsid\tabc\n' > $W/cj.txt
 $R get $U/auth --out $W/au2.bin --header "X-Test: 1" --bearer s3cr3t --load-cookies $W/cj.txt --quiet >/dev/null; ck "netscape cookie jar" "$(cat $W/au2.bin)" secret-data
-printf 'machine 127.0.0.1 login u password p\n' > $W/netrc; HOME=$W/nh; mkdir -p $W/nh; cp $W/netrc $W/nh/.netrc
+mkdir -p $W/nh; printf 'machine 127.0.0.1 login u password p\n' > $W/nh/.netrc
 HOME=$W/nh $R get $U/basic --out $W/au3.bin --netrc --quiet >/dev/null 2>&1; ck "netrc supplies basic auth" "$(cat $W/au3.bin)" basic-ok
 $R get $U/basic --out $W/au3b.bin --user u:p --quiet >/dev/null 2>&1; ck "--user basic auth" "$(cat $W/au3b.bin)" basic-ok
 $R get $U/xredir --out $W/au4.bin --header "X-Test: 1" --bearer s3cr3t --cookie sid=abc --quiet >/dev/null 2>&1; ck "creds NOT sent to another host after redirect -> 90" $? 90
