@@ -1,0 +1,33 @@
+// The command surface. One JSON object on stdout, context on stderr, semantic exit code.
+
+func cmd_get(a) { url := arg_at(a, 2)
+	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
+	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// are supported so far", []string{"rafale get https://..."}) }
+	want := to_lower(flag_val(a, "--sha256", ""))
+	if want != "" { if len(want) != 64 || is_hex(want) == 0 { fail(EXIT_VALUE, "bad_checksum", "--sha256 must be 64 hex characters", []string{}) } }
+	dir := flag_val(a, "--dir", ".")
+	out := flag_val(a, "--out", "")
+	if out == "" { out = dir + "/" + name_from_url(url) }
+	maxredir := parse_int(flag_val(a, "--max-redirects", "10"))
+	quiet := flag_on(a, "--quiet")
+	if mkdir_p(dirname(out)) == 0 { fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(out), []string{}) }
+	f := fetch_one(url, out, maxredir, quiet)
+	if f.ok == 0 { fail(f.code, f.etype, f.msg, []string{"rafale get " + url}) }
+	sha := hash_file(out + ".part")
+	if sha == "" { sha = "unavailable" }
+	if want != "" { if sha != want { remove(out + ".part")
+			fail(EXIT_INTEGRITY, "checksum_mismatch", "sha256 is " + sha + ", wanted " + want + "; the partial file was deleted", []string{"verify the source and the expected hash"}) } }
+	if mv(out + ".part", out) == 0 { fail(EXIT_INTERNAL, "rename_failed", "cannot move " + out + ".part into place", []string{}) }
+	verified := "false"
+	if want != "" { verified = "true" }
+	emit("{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(f.final_url) + "\",\"path\":\"" + jesc(out) + "\",\"bytes\":" + str(f.bytes) + ",\"resumed_from\":" + str(f.resumed) + ",\"status\":" + str(f.status) + ",\"sha256\":\"" + sha + "\",\"verified\":" + verified + ",\"ms\":" + str(f.ms) + "}") }
+
+func main() { a := args()
+	cmd := arg_at(a, 1)
+	if cmd == "" { cmd = "help-json" }
+	if cmd == "--help-json" { cmd = "help-json" }
+	if cmd == "version" || cmd == "--version" { emit("{\"version\":\"" + VERSION + "\"}") }
+	if cmd == "guide" { cmd_guide(a) }
+	if cmd == "help-json" { cmd_help_json() }
+	if cmd == "get" { cmd_get(a) }
+	fail(EXIT_ARGS, "unknown_command", "no such command: " + cmd, []string{"rafale help-json", "rafale guide"}) }

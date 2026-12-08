@@ -1,0 +1,47 @@
+// Small helpers shared by every command.
+
+func arg_at(a, i) (v) { v = ""
+	if i < len(a) { v = a[i] } }
+
+func flag_val(a, name, dflt) (v) { v = dflt
+	i := 0
+	for i < len(a) { if a[i] == name { if i + 1 < len(a) { v = a[i + 1] }  return v }
+		i = i + 1 } }
+
+func flag_on(a, name) (on) { on = 0
+	i := 0
+	for i < len(a) { if a[i] == name { on = 1  return on }  i = i + 1 } }
+
+// repeated flag: every value after each occurrence of name
+func flag_all(a, name) (vs) { vs = []string{}
+	i := 0
+	for i < len(a) { if a[i] == name { if i + 1 < len(a) { vs = append(vs, a[i + 1]) } }
+		i = i + 1 } }
+
+// sq single-quotes s for sh, so a path with a quote or space cannot escape.
+func sq(s) (q) { q = "'" + replace(s, "'", "'\\''") + "'" }
+
+func dirname(p) (d) { d = "."
+	i := len(p) - 1
+	for i >= 0 { if substr(p, i, i + 1) == "/" { if i == 0 { d = "/" } else { d = substr(p, 0, i) }  return d }
+		i = i - 1 } }
+
+func basename(p) (b) { b = p
+	i := len(p) - 1
+	for i >= 0 { if substr(p, i, i + 1) == "/" { b = substr(p, i + 1, len(p))  return b }
+		i = i - 1 } }
+
+func mkdir_p(p) (ok) { ok = 1
+	if p == "" { return ok }
+	if system("mkdir -p " + sq(p)) != 0 { ok = 0 } }
+
+// rename atomically replaces dst with src (same filesystem: both sit in one dir).
+func mv(src, dst) (ok) { ok = 0
+	if system("mv -f " + sq(src) + " " + sq(dst)) == 0 { ok = 1 } }
+
+func is_hex(s) (ok) { ok = 1
+	if len(s) == 0 { ok = 0 }
+	i := 0
+	for i < len(s) { c := substr(s, i, i + 1)
+		if index("0123456789abcdef", c) < 0 { ok = 0 }
+		i = i + 1 } }

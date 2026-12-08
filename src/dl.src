@@ -1,0 +1,119 @@
+// The download engine (M0): one connection, resumable, verified.
+//
+// State lives ON DISK: <dest>.part holds the bytes received so far, so its size IS
+// the resume offset. No journal to corrupt; kill -9 loses at most one buffer.
+
+type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string }
+
+var CHUNK_FLUSH = 1048576
+var HASH_MEM_MAX = 268435456
+
+// url_origin returns scheme://authority of an absolute URL ("" if not one).
+func url_origin(u) (o) { o = ""
+	i := index(u, "://")
+	if i < 0 { return o }
+	rest := substr(u, i + 3, len(u))
+	j := index(rest, "/")
+	if j < 0 { o = u } else { o = substr(u, 0, i + 3 + j) } }
+
+func resolve_loc(base, loc) (u) { u = loc
+	if index(loc, "://") >= 0 { return u }
+	if has_prefix(loc, "/") { u = url_origin(base) + loc } else { u = "" } }
+
+// default file name: last path segment without query/fragment
+func name_from_url(u) (n) { n = "download"
+	p := u
+	q := index(p, "#")
+	if q >= 0 { p = substr(p, 0, q) }
+	q = index(p, "?")
+	if q >= 0 { p = substr(p, 0, q) }
+	i := index(p, "://")
+	if i >= 0 { p = substr(p, i + 3, len(p)) }
+	j := index(p, "/")
+	if j < 0 { return n }
+	b := basename(p)
+	if b != "" { n = b } }
+
+// content_range_total parses "bytes 10-99/100" -> 100 (-1 if unknown or "*").
+func content_range_total(v) (t) { t = -1
+	i := index(v, "/")
+	if i >= 0 { rest := substr(v, i + 1, len(v))
+		if rest != "*" { t = parse_int(rest) } } }
+
+// hash_file returns the lowercase sha256 of a file. Small files are hashed in-process;
+// big ones shell out to sha256sum because machin has no incremental hash yet.
+func hash_file(path) (hex) { hex = ""
+	n := file_size(path)
+	if n < 0 { return hex }
+	if n <= HASH_MEM_MAX { hex = to_hex(sha256_bytes(read_file_bytes(path)))  return hex }
+	code, out, err := exec("sha256sum " + sq(path))
+	if code == 0 { hex = substr(out, 0, 64) } }
+
+func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg} }
+
+func status_failure(st) (f) { f = fetch_fail(EXIT_EXTERNAL, "http_error", "server answered HTTP " + str(st))
+	if st == 404 { f = fetch_fail(EXIT_NOTFOUND, "not_found", "server answered HTTP 404") }
+	if st == 410 { f = fetch_fail(EXIT_NOTFOUND, "not_found", "server answered HTTP 410") }
+	if st == 401 { f = fetch_fail(EXIT_AUTH, "unauthorized", "server answered HTTP 401") }
+	if st == 403 { f = fetch_fail(EXIT_AUTH, "forbidden", "server answered HTTP 403") } }
+
+// fetch_one downloads url to dest via dest.part, resuming if a part exists.
+func fetch_one(url, dest, maxredir, quiet) (f) { part := dest + ".part"
+	t0 := now_ms()
+	start := 0
+	if file_size(part) > 0 { start = file_size(part) }
+	cur := url
+	hops := 0
+	for 1 == 1 {
+		hdrs := []string{}
+		if start > 0 { hdrs = append(hdrs, "Range: bytes=" + str(start) + "-") }
+		h, ok := hs_open("GET", cur, hdrs, "")
+		if ok == 0 { return fetch_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
+		st := hs_status(h)
+		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
+			loc := hs_header(h, "Location")
+			hs_close(h)
+			hops = hops + 1
+			if hops > maxredir { return fetch_fail(EXIT_VALUE, "too_many_redirects", "more than " + str(maxredir) + " redirects") }
+			nxt := resolve_loc(cur, loc)
+			if nxt == "" { return fetch_fail(EXIT_EXTERNAL, "bad_redirect", "unusable Location: " + loc) }
+			cur = nxt
+			continue
+		}
+		if st == 416 && start > 0 {
+			// our part is not a prefix of what the server has: restart cleanly
+			hs_close(h)
+			remove(part)
+			start = 0
+			continue
+		}
+		if st != 200 && st != 206 { hs_close(h)  return status_failure(st) }
+		resumed := 0
+		if st == 206 { resumed = start }
+		if st == 200 && start > 0 { start = 0  remove(part) }
+		clen := parse_int(hs_header(h, "Content-Length"))
+		total := -1
+		if hs_header(h, "Content-Length") != "" { total = start + clen }
+		got := start
+		buf := bytes("")
+		last := now_ms()
+		chunk, more := hs_read_bin(h)
+		for more == 1 {
+			buf = bytes_concat(buf, chunk)
+			if len(buf) >= CHUNK_FLUSH {
+				if write_file_at(part, got, buf) < 0 { hs_close(h)  return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
+				got = got + len(buf)
+				buf = bytes("")
+			}
+			if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
+				eprintln("rafale: " + str(got + len(buf)) + " / " + str(total) + " bytes") } }
+			chunk, more = hs_read_bin(h)
+		}
+		hs_close(h)
+		if len(buf) > 0 { if write_file_at(part, got, buf) < 0 { return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
+			got = got + len(buf) }
+		if total >= 0 && got < total { return fetch_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
+		if got == 0 { if file_size(part) < 0 { write_file_bytes(part, bytes("")) } }
+		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: ""}
+		return f
+	} }
