@@ -1,0 +1,160 @@
+// M1: segmented parallel download. The file is cut into fixed-size segments; N worker
+// goroutines pull segment indexes from a channel and fetch each with a Range request,
+// writing at its own offset. Only the main goroutine records progress, so there is one
+// writer for the state file and no shared mutable state between workers.
+//
+// Resume state is <dest>.rafale: line 1 "v1 <total> <segsize>", then one done index per
+// line. A kill -9 loses at most the segments in flight.
+
+type Probe struct { ok int  total int  ranges int  final string  code int  etype string  msg string }
+
+var g_segments = 0
+var g_conns = 0
+
+func parse_size(s, dflt) (n) { n = dflt
+	if s == "" { return n }
+	last := to_lower(substr(s, len(s) - 1, len(s)))
+	body := substr(s, 0, len(s) - 1)
+	if last == "k" { n = parse_int(body) * 1024  return n }
+	if last == "m" { n = parse_int(body) * 1048576  return n }
+	if last == "g" { n = parse_int(body) * 1073741824  return n }
+	n = parse_int(s) }
+
+func probe_fail(code, etype, msg) (p) { p = Probe{ok: 0, total: -1, ranges: 0, final: "", code: code, etype: etype, msg: msg} }
+
+// probe_url asks for byte 0 only: a 206 proves Range works AND reveals the total size.
+func probe_url(url, maxredir) (p) { cur := url
+	hops := 0
+	for 1 == 1 {
+		h, ok := hs_open("GET", cur, []string{"Range: bytes=0-0"}, "")
+		if ok == 0 { return probe_fail(EXIT_NETWORK, "connect_failed", "cannot connect to " + cur) }
+		st := hs_status(h)
+		if st == 301 || st == 302 || st == 303 || st == 307 || st == 308 {
+			loc := hs_header(h, "Location")
+			hs_close(h)
+			hops = hops + 1
+			if hops > maxredir { return probe_fail(EXIT_VALUE, "too_many_redirects", "more than " + str(maxredir) + " redirects") }
+			nxt := resolve_loc(cur, loc)
+			if nxt == "" { return probe_fail(EXIT_EXTERNAL, "bad_redirect", "unusable Location: " + loc) }
+			cur = nxt
+			continue
+		}
+		if st == 206 { total := content_range_total(hs_header(h, "Content-Range"))
+			hs_close(h)
+			if total < 0 { return Probe{ok: 1, total: -1, ranges: 0, final: cur, code: 0, etype: "", msg: ""} }
+			return Probe{ok: 1, total: total, ranges: 1, final: cur, code: 0, etype: "", msg: ""} }
+		if st == 200 { total := -1
+			if hs_header(h, "Content-Length") != "" { total = parse_int(hs_header(h, "Content-Length")) }
+			hs_close(h)
+			return Probe{ok: 1, total: total, ranges: 0, final: cur, code: 0, etype: "", msg: ""} }
+		hs_close(h)
+		sf := status_failure(st)
+		return probe_fail(sf.code, sf.etype, sf.msg)
+	} }
+
+// seg_fetch returns "" on success, else a short error. Exactly b-a+1 bytes or it fails.
+func seg_fetch(url, part, a, b) (err) { err = ""
+	h, ok := hs_open("GET", url, []string{"Range: bytes=" + str(a) + "-" + str(b)}, "")
+	if ok == 0 { return "connect" }
+	if hs_status(h) != 206 { st := hs_status(h)
+		hs_close(h)
+		return "http " + str(st) }
+	need := b - a + 1
+	got := 0
+	buf := bytes("")
+	chunk, more := hs_read_bin(h)
+	for more == 1 {
+		buf = bytes_concat(buf, chunk)
+		if len(buf) >= CHUNK_FLUSH { if write_file_at(part, a + got, buf) < 0 { hs_close(h)  return "write" }
+			got = got + len(buf)
+			buf = bytes("") }
+		chunk, more = hs_read_bin(h)
+	}
+	hs_close(h)
+	if len(buf) > 0 { if write_file_at(part, a + got, buf) < 0 { return "write" }
+		got = got + len(buf) }
+	if got != need { return "short " + str(got) + "/" + str(need) } }
+
+func seg_worker(mirrors, part, total, segsize, retries, work, res) { for 1 == 1 {
+		idx := <-work
+		if idx < 0 { return }
+		a := idx * segsize
+		b := a + segsize - 1
+		if b > total - 1 { b = total - 1 }
+		attempt := 0
+		last := ""
+		done := 0
+		for attempt <= retries { if done == 0 { m := mirrors[(idx + attempt) % len(mirrors)]
+				last = seg_fetch(m, part, a, b)
+				if last == "" { done = 1 } else { attempt = attempt + 1 } }
+			if done == 1 { attempt = retries + 1 } }
+		if done == 1 { res <- str(idx) + "|1|" } else { res <- str(idx) + "|0|" + last } } }
+
+// load_state returns the done flags for an existing, matching state file.
+func load_state(sf, total, segsize, nseg) (done) { done = []int{}
+	i := 0
+	for i < nseg { done = append(done, 0)  i = i + 1 }
+	if file_size(sf) <= 0 { return done }
+	lines := split(read_file(sf), "\n")
+	if len(lines) == 0 { return done }
+	if lines[0] != "v1 " + str(total) + " " + str(segsize) { return []int{} }
+	j := 1
+	for j < len(lines) { if lines[j] != "" { k := parse_int(lines[j])
+			if k >= 0 { if k < nseg { done[k] = 1 } } }
+		j = j + 1 } }
+
+func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet) (f) { t0 := now_ms()
+	part := dest + ".part"
+	sf := dest + ".rafale"
+	mirrors := []string{}
+	total := -1
+	ranges := 1
+	i := 0
+	for i < len(urls) { p := probe_url(urls[i], maxredir)
+		if p.ok == 0 { if i == 0 { return fetch_fail(p.code, p.etype, p.msg) } }
+		if p.ok == 1 { if p.ranges == 0 { ranges = 0 }
+			if total >= 0 { if p.total >= 0 { if p.total != total { return fetch_fail(EXIT_CONFLICT, "mirror_mismatch", "mirrors disagree on size: " + str(total) + " vs " + str(p.total)) } } }
+			if total < 0 { total = p.total }
+			mirrors = append(mirrors, p.final) }
+		i = i + 1 }
+	if ranges == 0 || total < 0 || total <= segsize || conns <= 1 {
+		g_segments = 1
+		g_conns = 1
+		return fetch_one(mirrors[0], dest, maxredir, quiet) }
+	nseg := (total + segsize - 1) / segsize
+	done := load_state(sf, total, segsize, nseg)
+	resumed := 0
+	if len(done) == 0 || file_size(part) < 0 { remove(part)
+		write_file(sf, "v1 " + str(total) + " " + str(segsize) + "\n")
+		done = load_state(sf, total, segsize, nseg) } else { i = 0
+		for i < nseg { if done[i] == 1 { resumed = resumed + 1 }  i = i + 1 } }
+	work := make(chan int)
+	res := make(chan string)
+	nw := conns
+	if nw > nseg { nw = nseg }
+	i = 0
+	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, work, res)  i = i + 1 }
+	pending := 0
+	i = 0
+	for i < nseg { if done[i] == 0 { work <- i  pending = pending + 1 }  i = i + 1 }
+	i = 0
+	for i < nw { work <- 0 - 1  i = i + 1 }
+	failed := ""
+	fetched := resumed
+	last := now_ms()
+	r := 0
+	for r < pending { msg := <-res
+		parts := split(msg, "|")
+		if parts[1] == "1" { fetched = fetched + 1
+			k := parse_int(parts[0])
+			write_file_at(sf, file_size(sf), bytes(str(k) + "\n")) }
+		if parts[1] == "0" { failed = "segment " + parts[0] + ": " + parts[2] }
+		if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
+			eprintln("rafale: " + str(fetched) + "/" + str(nseg) + " segments") } }
+		r = r + 1 }
+	if failed != "" { return fetch_fail(EXIT_NETWORK, "segment_failed", failed + "; rerun to resume (" + str(fetched) + "/" + str(nseg) + " segments done)") }
+	if file_size(part) != total { return fetch_fail(EXIT_INTERNAL, "size_mismatch", "assembled " + str(file_size(part)) + " bytes, expected " + str(total)) }
+	remove(sf)
+	g_segments = nseg
+	g_conns = nw
+	f = Fetch{ok: 1, status: 206, path: dest, bytes: total, resumed: resumed * segsize, final_url: mirrors[0], total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: ""} }
