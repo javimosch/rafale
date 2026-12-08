@@ -3,6 +3,7 @@ framework/machweb.src
 src/output.src
 src/util.src
 src/dl.src
+src/torrent.src
 src/meta4.src
 src/seg.src
 src/daemon.src

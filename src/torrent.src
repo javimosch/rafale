@@ -1,0 +1,49 @@
+// M6: BitTorrent. rafale does not reimplement the wire protocol: essaim (the agent-first
+// BitTorrent client, same spec family) is the engine, driven as a subprocess so that a torrent
+// is just another task kind in the ledger/daemon. Piece integrity (SHA-1 per piece) is verified
+// by the engine; rafale reports it as verified:true only when the engine says complete.
+//
+// Engine lookup: --engine <path>, $RAFALE_ESSAIM, `essaim` on PATH, ~/.local/bin/essaim.
+
+func torrent_src(url) (yes) { yes = false
+	if has_prefix(url, "magnet:") { return true }
+	u := url
+	q := index(u, "?")
+	if q >= 0 { u = substr(u, 0, q) }
+	if len(u) > 8 { if substr(u, len(u) - 8, len(u)) == ".torrent" { yes = true } } }
+
+func find_engine(explicit) (path) { path = ""
+	if explicit != "" { if file_size(explicit) > 0 { path = explicit }  return path }
+	e := env("RAFALE_ESSAIM")
+	if e != "" { if file_size(e) > 0 { path = e }  return path }
+	code, out, err := exec("command -v essaim")
+	if code == 0 { path = trim(out)  return path }
+	h := env("HOME") + "/.local/bin/essaim"
+	if file_size(h) > 0 { path = h } }
+
+// jfield reads a top-level-ish JSON path as a plain string ("" if absent).
+func jfield(doc, path) (v) { v = ""
+	raw, e := json_get(doc, path)
+	if e != "" { return v }
+	v = raw
+	if len(v) >= 2 { if substr(v, 0, 1) == "\"" { v = substr(v, 1, len(v) - 1) } } }
+
+func torrent_execute(o) (r) { t0 := now_ms()
+	eng := find_engine(o.engine)
+	if eng == "" { return fetch_fail(EXIT_NOTFOUND, "engine_missing", "torrents need the essaim engine: not found (--engine, $RAFALE_ESSAIM, PATH)") }
+	dir := o.out
+	if mkdir_p(dir) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dir) }
+	cmd := sq(eng) + " get " + sq(o.urls[0]) + " --dir " + sq(dir) + " --quiet" + o.extra
+	if o.limit > 0 { cmd = cmd + " --down-limit " + str(o.limit / 1024) }
+	code, out, err := exec(cmd)
+	body := out
+	bi := index(body, "{\"ok\"")
+	if bi > 0 { body = substr(body, bi, len(body)) }
+	if code != 0 { et := jfield(body, ".error.type")
+		if et == "" { et = "engine_failed" }
+		msg := jfield(body, ".error.message")
+		if msg == "" { msg = "essaim exited " + str(code) }
+		return fetch_fail(code, et, msg) }
+	if jfield(body, ".data.complete") != "true" { return fetch_fail(EXIT_EXTERNAL, "incomplete", "engine reported an incomplete torrent; rerun to resume") }
+	name := jfield(body, ".data.name")
+	r = Fetch{ok: 1, status: 0, path: dir + "/" + name, bytes: parse_int(jfield(body, ".data.bytes")), resumed: 0, final_url: o.urls[0], total: parse_int(jfield(body, ".data.bytes")), sha: jfield(body, ".data.infohash"), ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: parse_int(jfield(body, ".data.pieces_total")), conns: parse_int(jfield(body, ".data.peers_used")), verified: 1, name: name, kind: "torrent"} }

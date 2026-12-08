@@ -176,4 +176,4 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 	if failed != "" { return fetch_fail(EXIT_NETWORK, "segment_failed", failed + "; rerun to resume (" + str(fetched) + "/" + str(nseg) + " segments done)") }
 	if file_size(part) != total { return fetch_fail(EXIT_INTERNAL, "size_mismatch", "assembled " + str(file_size(part)) + " bytes, expected " + str(total)) }
 	remove(sf)
-	f = Fetch{ok: 1, status: 206, path: dest, bytes: total, resumed: resumed * segsize, final_url: mirrors[0], total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: nseg, conns: nw, verified: 0, name: cdname} }
+	f = Fetch{ok: 1, status: 206, path: dest, bytes: total, resumed: resumed * segsize, final_url: mirrors[0], total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: nseg, conns: nw, verified: 0, name: cdname, kind: "http"} }

@@ -72,6 +72,26 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M6: torrent via essaim (local seeder, no network) ----
+ES=${RAFALE_ESSAIM:-$HOME/ai/essaim/essaim}
+if [ -x "$ES" ]; then
+  export RAFALE_ESSAIM=$ES; python3 tests/mktorrent.py $W/tor; TP=$((30000 + RANDOM % 9000))
+  $ES seed $W/tor/t.torrent --dir $W/tor/seed --port $TP --duration 25000 >/dev/null 2>&1 & ESP=$!
+  sleep 1.5
+  out=$($R get $W/tor/t.torrent --dir $W/tordl --peer 127.0.0.1:$TP --no-dht --quiet 2>/dev/null); rc=$?
+  ck "torrent get exit" $rc 0
+  ck "torrent shape" "$(echo "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["kind"],d["verified"],d["bytes"],d["segments"])')" "torrent True 700000 11"
+  ck "torrent bytes match" "$(sha256sum $W/tordl/blob.bin | cut -c1-20)" "$(sha256sum $W/tor/seed/blob.bin | cut -c1-20)"
+  export RAFALE_HOME=$W/thome
+  tid=$($R add $W/tor/t.torrent --dir $W/tordl2 --peer 127.0.0.1:$TP --no-dht | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+  $R run --max-active 1 >/dev/null; $R wait $tid --timeout 30000 >/dev/null; ck "torrent as ledger task" $? 0
+  ck "task kind" "$($R status $tid | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["kind"],d["state"])')" "torrent done"
+  unset RAFALE_HOME; kill $ESP 2>/dev/null
+  out=$(RAFALE_ESSAIM=/nonexistent $R get magnet:?xt=urn:btih:0000000000000000000000000000000000000000 --dir $W/x --quiet 2>/dev/null); rc=$?
+  ck "missing engine -> 92" $rc 92
+  unset RAFALE_ESSAIM
+else echo "skip M6 (no essaim binary)"; fi
+
 # ---- M5: integrity, metalink, etag, content-disposition ----
 SHA1=$(python3 -c "
 d=bytes((i*7+3)%256 for i in range(3_000_000))

@@ -6,3 +6,4 @@
 - machin gaps found (file upstream, do not paper over): no incremental sha256 (hash_file reads the whole
   file, shells to sha256sum above 256 MiB); no `rename` builtin (uses `mv -f`); no md5.
 - Benchmarks only on rbm4. Releases are tagged locally; pushing/publishing needs the owner's OK.
+- torrents run through the essaim binary (subprocess); tests/cli.sh M6 needs ~/ai/essaim/essaim or RAFALE_ESSAIM.

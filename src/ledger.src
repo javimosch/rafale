@@ -3,7 +3,7 @@
 // the single source of truth; <id>.events is an append-only history; <id>.pause is the
 // control flag a running worker checks between segments.
 
-type Task struct { id string  urls []string  out string  state string  want string  maxredir int  conns int  segsize int  retries int  bytes int  total int  code int  etype string  msg string  created int  updated int  sha string  verified int  ms int  segments int  resumed int  final_url string  pid int  limit int  algo string }
+type Task struct { id string  urls []string  out string  state string  want string  maxredir int  conns int  segsize int  retries int  bytes int  total int  code int  etype string  msg string  created int  updated int  sha string  verified int  ms int  segments int  resumed int  final_url string  pid int  limit int  algo string  kind string  extra string  engine string }
 
 func home() (h) { h = env("RAFALE_HOME")
 	if h == "" { h = env("HOME") + "/.rafale" } }
@@ -58,10 +58,10 @@ func task_json(t) (j) { j = json(t) }
 
 func opts_of(t) (o) { lim := t.limit
 	if lim == 0 { lim = parse_int(env("RAFALE_LIMIT_DEFAULT")) }
-	o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause", limit: lim, algo: t.algo, autoname: 0} }
+	o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause", limit: lim, algo: t.algo, autoname: 0, kind: t.kind, extra: t.extra, engine: t.engine} }
 
 func enqueue(o) (id) { id = new_id(o.urls[0])
-	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: "", pid: 0, limit: o.limit, algo: o.algo}
+	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: "", pid: 0, limit: o.limit, algo: o.algo, kind: o.kind, extra: o.extra, engine: o.engine}
 	save_task(t)
 	event(id, "state", "queued") }
 

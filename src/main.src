@@ -23,7 +23,7 @@ func one_opts(a, urls, out, algo, want, autoname) (o) { conns := parse_int(flag_
 	if conns > maxhost { conns = maxhost }
 	segsize := parse_size(flag_val(a, "--segment-size", "4M"), 4194304)
 	if segsize < 65536 { fail(EXIT_VALUE, "bad_segment_size", "--segment-size must be >= 64k", []string{}) }
-	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0), algo: algo, autoname: autoname} }
+	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: "", limit: parse_size(flag_val(a, "--limit", "0"), 0), algo: algo, autoname: autoname, kind: "http", extra: "", engine: flag_val(a, "--engine", "")} }
 
 // opts_list_from turns the first argument into one Opts per file: a plain URL gives one, a
 // Metalink (.meta4 URL or local file) gives one per <file>.
@@ -49,6 +49,16 @@ func opts_list_from(a, url) (os) { os = []Opts{}
 			if out == "" || len(files) > 1 { out = dir + "/" + f.name }
 			os = append(os, one_opts(a, urls, out, al, wn, 0)) }
 		return os }
+	if torrent_src(url) { targs := ""
+		for _, p := range flag_all(a, "--peer") { targs = targs + " --peer " + sq(p) }
+		if flag_on(a, "--no-dht") == 1 { targs = targs + " --no-dht" }
+		if flag_on(a, "--seed") == 1 { targs = targs + " --seed" }
+		if flag_val(a, "--seed-duration", "") != "" { targs = targs + " --seed-duration " + sq(flag_val(a, "--seed-duration", "")) }
+		to := one_opts(a, []string{url}, dir, "", "", 0)
+		to.kind = "torrent"
+		to.extra = targs
+		os = append(os, to)
+		return os }
 	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// (and .meta4) are supported so far", []string{"rafale get https://..."}) }
 	urls := []string{url}
 	for _, m := range extra { urls = append(urls, m) }
@@ -60,7 +70,7 @@ func opts_list_from(a, url) (os) { os = []Opts{}
 
 func result_json(url, r) (j) { verified := "false"
 	if r.verified == 1 { verified = "true" }
-	j = "{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(r.final_url) + "\",\"path\":\"" + jesc(r.path) + "\",\"bytes\":" + str(r.bytes) + ",\"resumed_from\":" + str(r.resumed) + ",\"status\":" + str(r.status) + ",\"segments\":" + str(r.segments) + ",\"connections\":" + str(r.conns) + ",\"sha256\":\"" + r.sha + "\",\"verified\":" + verified + ",\"ms\":" + str(r.ms) + "}" }
+	j = "{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(r.final_url) + "\",\"path\":\"" + jesc(r.path) + "\",\"bytes\":" + str(r.bytes) + ",\"resumed_from\":" + str(r.resumed) + ",\"kind\":\"" + r.kind + "\",\"status\":" + str(r.status) + ",\"segments\":" + str(r.segments) + ",\"connections\":" + str(r.conns) + ",\"sha256\":\"" + r.sha + "\",\"verified\":" + verified + ",\"ms\":" + str(r.ms) + "}" }
 
 func cmd_get(a) { url := arg_at(a, 2)
 	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL or .meta4", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
