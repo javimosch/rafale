@@ -6,7 +6,6 @@
 type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string  segments int  conns int  verified int  name string  kind string }
 
 var CHUNK_FLUSH = 262144
-var HASH_MEM_MAX = 268435456
 
 // url_origin returns scheme://authority of an absolute URL ("" if not one).
 func url_origin(u) (o) { o = ""
@@ -48,17 +47,11 @@ func content_range_total(v) (t) { t = -1
 	if i >= 0 { rest := substr(v, i + 1, len(v))
 		if rest != "*" { t = parse_int(rest) } } }
 
-// hash_file returns the lowercase sha256 of a file. Small files are hashed in-process;
-// big ones shell out to sha256sum because machin has no incremental hash yet.
-func hash_file(path, algo) (hex) { hex = ""
-	n := file_size(path)
-	if n < 0 { return hex }
-	if n <= HASH_MEM_MAX { if algo == "sha1" { hex = to_hex(sha1_bytes(read_file_bytes(path))) } else { hex = to_hex(sha256_bytes(read_file_bytes(path))) }
-		return hex }
-	tool := "sha256sum"
-	if algo == "sha1" { tool = "sha1sum" }
-	code, out, err := exec(tool + " " + sq(path))
-	if code == 0 { hex = substr(out, 0, index(out, " ")) } }
+// hash_file returns the lowercase hex digest of a file, streamed in constant memory by
+// machin's sha*_file builtins (>= 0.151.0): no file-size limit, no shell-out.
+func hash_file(path, algo) (hex) { hex = sha256_file(path)
+	if algo == "sha1" { hex = sha1_file(path) }
+	if algo == "md5" { hex = md5_file(path) } }
 
 func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg, segments: 0, conns: 0, verified: 0, name: "", kind: "http"} }
 

@@ -184,7 +184,12 @@ d=bytes((i*7+3)%256 for i in range(3_000_000))[::-1]
 import hashlib;print(hashlib.sha256(d).hexdigest())")
 out=$($R get $U/f.bin --out $W/a1.bin --sha1 $SHA1 --quiet); ck "sha1 verified" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["verified"])')" True
 $R get $U/f.bin --out $W/a2.bin --checksum sha-256=$SHA --quiet >/dev/null; ck "--checksum sha-256" $? 0
-$R get $U/f.bin --out $W/a3.bin --checksum md5=00 --quiet >/dev/null 2>&1; ck "md5 refused -> 85" $? 85
+MD5=$(python3 -c "
+d=bytes((i*7+3)%256 for i in range(3_000_000))
+import hashlib;print(hashlib.md5(d).hexdigest())")
+out=$($R get $U/f.bin --out $W/a3.bin --checksum md5=$MD5 --quiet); ck "md5 verified" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["verified"])')" True
+$R get $U/f.bin --out $W/a3b.bin --checksum md5=00 --quiet >/dev/null 2>&1; ck "short md5 refused -> 85" $? 85
+$R get $U/f.bin --out $W/a3c.bin --checksum sha-512=00 --quiet >/dev/null 2>&1; ck "unsupported algo -> 85" $? 85
 $R get $U/f.bin --out $W/a4.bin --sha1 $(printf '0%.0s' {1..40}) --quiet >/dev/null 2>&1; ck "sha1 mismatch -> 93" $? 93
 cat > $W/t.meta4 <<EOF2
 <?xml version="1.0" encoding="UTF-8"?>

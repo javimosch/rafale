@@ -39,9 +39,10 @@ func mkdir_p(p) (ok) { ok = 1
 	if p == "" { return ok }
 	if system("mkdir -p " + sq(p)) != 0 { ok = 0 } }
 
-// rename atomically replaces dst with src (same filesystem: both sit in one dir).
+// mv atomically replaces dst with src (same filesystem: both sit in one dir) via the
+// rename builtin (machin >= 0.151.0) -- no shell, no quoting.
 func mv(src, dst) (ok) { ok = 0
-	if system("mv -f " + sq(src) + " " + sq(dst)) == 0 { ok = 1 } }
+	if rename(src, dst) == 0 { ok = 1 } }
 
 func is_hex(s) (ok) { ok = 1
 	if len(s) == 0 { ok = 0 }

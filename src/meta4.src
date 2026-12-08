@@ -31,11 +31,18 @@ func meta_is(url) (yes) { yes = false
 	if len(u) > 6 { if substr(u, len(u) - 6, len(u)) == ".meta4" { yes = true } }
 	if len(u) > 9 { if substr(u, len(u) - 9, len(u)) == ".metalink" { yes = true } } }
 
-// norm_algo maps names to the two we can compute; "" means unsupported (md5 and friends).
+// norm_algo maps names to the digests we can compute; "" means unsupported (sha-512 and friends).
 func norm_algo(t) (a) { a = ""
 	l := to_lower(t)
 	if l == "sha-256" || l == "sha256" { a = "sha256" }
-	if l == "sha-1" || l == "sha1" { a = "sha1" } }
+	if l == "sha-1" || l == "sha1" { a = "sha1" }
+	if l == "md5" { a = "md5" } }
+
+// algo_rank prefers the strongest digest a metalink offers.
+func algo_rank(a) (r) { r = 0
+	if a == "md5" { r = 1 }
+	if a == "sha1" { r = 2 }
+	if a == "sha256" { r = 3 } }
 
 func parse_meta4(doc) (files) { files = []MFile{}
 	pos := 0
@@ -66,7 +73,7 @@ func parse_meta4(doc) (files) { files = []MFile{}
 			htype := tag_attr(substr(block, hs, hs + hg), "type")
 			hv := to_lower(trim(substr(block, hs + hg + 1, hs + he)))
 			na := norm_algo(htype)
-			if na != "" { if algo == "" || na == "sha256" { algo = na  want = hv } }
+			if na != "" { if algo_rank(na) > algo_rank(algo) { algo = na  want = hv } }
 			if na == "" { skipped = htype }
 			hp = hs + he + 7 }
 		prios := []int{}

@@ -32,7 +32,8 @@ func cmd_install(a) { self := args()[0]
 	// stage next to the target and rename: writing over a running binary hits ETXTBSY
 	tmp := target + ".new"
 	if write_file_bytes(tmp, raw) < 0 { fail(EXIT_VALUE, "write_failed", "cannot write " + tmp, []string{"check permissions on " + dst}) }
-	system("chmod +x " + sq(tmp) + " && mv -f " + sq(tmp) + " " + sq(target))
+	system("chmod +x " + sq(tmp))
+	if mv(tmp, target) == 0 { remove(tmp)  fail(EXIT_VALUE, "install_failed", "cannot move " + tmp + " into place", []string{}) }
 	if file_size(target) != len(raw) { fail(EXIT_INTERNAL, "install_failed", "the installed binary is not the expected size", []string{}) }
 	warn := ""
 	if contains(env("PATH"), dst) == false { warn = dst + " is not on your PATH" }
@@ -70,7 +71,7 @@ func cmd_update(a) { base := release_base()
 	system("chmod +x " + sq(tmp))
 	if system(sq(tmp) + " version > /dev/null 2>&1") != 0 { remove(tmp)  fail(EXIT_EXTERNAL, "smoke_test_failed", "the downloaded binary does not run", []string{}) }
 	system("cp -f " + sq(self) + " " + sq(self + ".bak"))
-	system("mv -f " + sq(tmp) + " " + sq(self))
+	if mv(tmp, self) == 0 { remove(tmp)  fail(EXIT_INTERNAL, "swap_failed", "cannot move the new binary into place", []string{"the .bak copy is intact"}) }
 	emit("{\"updated\":true,\"sha256\":\"" + want + "\",\"backup\":\"" + jesc(self + ".bak") + "\"}") }
 
 // feedback: one JSON body with an idempotency key, POSTed to the relay.

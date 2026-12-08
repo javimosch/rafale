@@ -8,13 +8,14 @@ func checksum_from(a) (algo, want) { algo = ""
 		if eq < 0 { fail(EXIT_VALUE, "bad_checksum", "--checksum wants algo=hex, e.g. sha-256=<hex>", []string{}) }
 		algo = norm_algo(substr(c, 0, eq))
 		want = to_lower(substr(c, eq + 1, len(c)))
-		if algo == "" { fail(EXIT_VALUE, "unsupported_checksum", "only sha-256 and sha-1 are supported (no md5 in machin yet)", []string{"--checksum sha-256=<hex>"}) } }
+		if algo == "" { fail(EXIT_VALUE, "unsupported_checksum", "supported: sha-256, sha-1, md5", []string{"--checksum sha-256=<hex>"}) } }
 	if flag_val(a, "--sha256", "") != "" { algo = "sha256"
 		want = to_lower(flag_val(a, "--sha256", "")) }
 	if flag_val(a, "--sha1", "") != "" { algo = "sha1"
 		want = to_lower(flag_val(a, "--sha1", "")) }
 	if want != "" { n := 64
 		if algo == "sha1" { n = 40 }
+		if algo == "md5" { n = 32 }
 		if len(want) != n || is_hex(want) == 0 { fail(EXIT_VALUE, "bad_checksum", algo + " needs " + str(n) + " hex characters", []string{}) } } }
 
 func one_opts(a, urls, out, algo, want, autoname) (o) { conns := parse_int(flag_val(a, "-x", flag_val(a, "--connections", "4")))

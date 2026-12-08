@@ -148,7 +148,6 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl, lim
 		write_file(sf, "v2 " + str(total) + " " + str(segsize) + " " + etag + "\n")
 		done = load_state(sf, total, segsize, nseg, etag) } else { i = 0
 		for i < nseg { if done[i] == 1 { resumed = resumed + 1 }  i = i + 1 } }
-	if file_size(part) < 0 { write_file(part, "") }
 	work := make(chan int)
 	res := make(chan string)
 	nw := conns

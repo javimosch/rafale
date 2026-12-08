@@ -23,16 +23,16 @@ Exit codes: `0` ok, `80` args, `85` bad value, `90` unauthorized, `92` not found
 
 ## What it does
 Segmented parallel download with Range, resume after `kill -9` (segment bitmap on disk), mirrors, ETag-validated resume,
-rate limits, sha-256/sha-1 verification, Metalink 4, headers/cookies/auth/netrc/proxy (credentials never leave the first
+rate limits, sha-256/sha-1/md5 verification, Metalink 4, headers/cookies/auth/netrc/proxy (credentials never leave the first
 host and are redacted in all output), read-only FTP, BitTorrent through the [essaim](https://github.com/javimosch/essaim)
 engine, a daemon with a REST API, and an aria2 JSON-RPC subset for AriaNg-style front ends.
 
 ## Known limits (honest list)
 - **Throughput is unmeasured.** The north-star target (within ~10% of aria2/curl) needs a benchmark on rbm4; nothing here claims it.
-- No md5, no SFTP/FTPS, no HTTP/2, proxy must be plain-HTTP; no metalink v3.
+- md5 is accepted only to check digests others publish. No SFTP/FTPS, no HTTP/2, proxy must be plain-HTTP; no metalink v3.
 - Torrents need the `essaim` binary (`--engine`, `$RAFALE_ESSAIM`, or PATH); a running torrent cannot be paused mid-flight.
 - aria2 RPC: no push notifications, no `changeGlobalOption`, speeds report `"0"`. Not yet tried against a real AriaNg.
-- Hashing reads the whole file into memory up to 256 MiB, then shells out to `sha256sum`/`sha1sum` (machin has no incremental hash).
+- Needs machin >= 0.151.0 to build (streaming `sha*_file`, `rename`, the `write_file_at` race fix).
 - `update` needs `curl` and a published release; none is published yet.
 - A poisoned mirror is caught only if you pass a checksum.
 
