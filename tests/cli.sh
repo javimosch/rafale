@@ -2,10 +2,10 @@
 # Black-box tests of ./rafale against the loopback fixture. Under 30 s, no network.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-R=./rafale; W=$(mktemp -d); PORT=$((20000 + RANDOM % 20000)); fail=0
+R=./rafale; W=/tmp/rafale-test-cli; rm -rf /tmp/rafale-test-cli; mkdir -p /tmp/rafale-test-cli; PORT=$((20000 + RANDOM % 20000)); fail=0
 export POST_LOG=$W/post.log
 python3 tests/fixture.py $PORT 2>/dev/null & SP=$!
-trap 'kill $SP 2>/dev/null; rm -rf "$W"' EXIT
+trap 'kill $SP 2>/dev/null; rm -rf /tmp/rafale-test-cli' EXIT
 sleep 0.5
 U=http://127.0.0.1:$PORT
 ck() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2' want '$3'"; fail=1; fi; }
@@ -79,7 +79,7 @@ $R daemon start --port $RP2 >/dev/null; mkdir -p $W/rpcout
 python3 tests/rpctest.py $RP2 $U $W/rpcout $SHA > $W/rpc.out 2>&1; rrc=$?; cat $W/rpc.out
 ck "rpc suite" $rrc 0
 $R daemon stop --port $RP2 >/dev/null
-RAFALE_TOKEN=tok123 $R daemon start --port $RP2 >/dev/null; rm -rf $W/rpcout; mkdir -p $W/rpcout
+RAFALE_TOKEN=tok123 $R daemon start --port $RP2 >/dev/null; rm -rf /tmp/rafale-test-cli/rpcout; mkdir -p $W/rpcout
 python3 tests/rpctest.py $RP2 $U $W/rpcout $SHA tok123 > $W/rpc2.out 2>&1; ck "rpc suite with token" $? 0; grep FAIL $W/rpc2.out
 $R daemon stop --port $RP2 >/dev/null
 $R daemon start --port $RP2 --rpc-allow-origin http://ariang.local >/dev/null

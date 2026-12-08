@@ -165,7 +165,8 @@ func execute(o) (r) { if o.kind == "torrent" { return execute_inner(o) }
 		if alive(owner) || fresh { return fetch_fail(EXIT_CONFLICT, "busy", o.out + " is being downloaded by pid " + str(owner)) }
 		write_file(lk + "/pid", str(getpid())) } else { write_file(lk + "/pid", str(getpid())) }
 	r = execute_inner(o)
-	system("rm -rf " + sq(lk)) }
+	remove(lk + "/pid")
+	system("rmdir " + sq(lk) + " 2>/dev/null") }
 
 func execute_inner(o) (r) { if o.kind == "torrent" { return torrent_execute(o) }
 	if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
