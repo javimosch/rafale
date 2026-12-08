@@ -1,7 +1,7 @@
 # rafale — roadmap (M0 → M10)
 
 **Status (local, unpublished):** M0–M9 shipped as v0.1.0–v0.7.0; M10 hardening shipped as v0.8.0.
-**v1.0.0 gates: all passed.** A real AriaNg 1.3.15 session against `/jsonrpc` (2026-12-08) worked end to end after adding getOption/changeOption/changeGlobalOption/saveSession and mid-transfer pause. Also done: a published release (`update` verified, v0.9.0) and
+**v1.0.0 released 2026-12-08; gates all passed.** A real AriaNg 1.3.15 session against `/jsonrpc` (2026-12-08) worked end to end after adding getOption/changeOption/changeGlobalOption/saveSession and mid-transfer pause. Also done: a published release (`update` verified, v0.9.0) and
 the throughput benchmark (docs/BENCHMARK.md, 2026-12-08: parity with aria2c on a ~1 Gbit link; it found and fixed a ~5 GB memory leak, v0.9.1).
 
 A **release is cut at a breakthrough** — a milestone after which rafale can do
