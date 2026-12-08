@@ -62,22 +62,9 @@ func seg_fetch(url, part, a, b, rate, net) (err) { err = ""
 		hs_close(h)
 		return "http " + str(st) }
 	need := b - a + 1
-	got := 0
-	buf := bytes("")
-	chunk, more := hs_read_bin(h)
-	thr0 := now_ms()
-	for more == 1 {
-		buf = bytes_concat(buf, chunk)
-		if got + len(buf) > need { hs_close(h)  return "long" }
-		throttle(thr0, got + len(buf), rate)
-		if len(buf) >= CHUNK_FLUSH { if write_file_at(part, a + got, buf) < 0 { hs_close(h)  return "write" }
-			got = got + len(buf)
-			buf = bytes("") }
-		chunk, more = hs_read_bin(h)
-	}
+	got, berr := body_to_file(h, part, a, rate, 1, need, need)
 	hs_close(h)
-	if len(buf) > 0 { if write_file_at(part, a + got, buf) < 0 { return "write" }
-		got = got + len(buf) }
+	if berr == "long" || berr == "write" { return berr }
 	if got != need { return "short " + str(got) + "/" + str(need) } }
 
 func seg_worker(mirrors, part, total, segsize, retries, ctl, rate, net, work, res) { for 1 == 1 {

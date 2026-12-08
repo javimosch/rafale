@@ -1,8 +1,8 @@
 # rafale — roadmap (M0 → M10)
 
 **Status (local, unpublished):** M0–M9 shipped as v0.1.0–v0.7.0; M10 hardening shipped as v0.8.0.
-**v1.0.0 is gated** on what could not be verified locally: an rbm4 throughput benchmark vs aria2/curl,
-a real AriaNg session against `/jsonrpc`, and publishing a release so `update` has something to fetch.
+**v1.0.0 is gated** on a real AriaNg session against `/jsonrpc`. Done: a published release (`update` verified, v0.9.0) and
+the throughput benchmark (docs/BENCHMARK.md, 2026-12-08: parity with aria2c on a ~1 Gbit link; it found and fixed a ~5 GB memory leak, v0.9.1).
 
 A **release is cut at a breakthrough** — a milestone after which rafale can do
 something it could not before. Non-breakthrough milestones land on `main` without

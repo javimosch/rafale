@@ -30,7 +30,7 @@ host and are redacted in all output), read-only FTP, BitTorrent through the [ess
 engine, a daemon with a REST API, and an aria2 JSON-RPC subset for AriaNg-style front ends.
 
 ## Known limits (honest list)
-- **Throughput is unmeasured.** The north-star target (within ~10% of aria2/curl) needs a benchmark on rbm4; nothing here claims it.
+- **Throughput: one benchmark so far** ([docs/BENCHMARK.md](docs/BENCHMARK.md)): within ~10% of aria2c on a ~1 Gbit link at 1/4/8 connections, faster on loopback, less memory. One machine, one CDN; no slow or lossy links tested.
 - md5 is accepted only to check digests others publish. No SFTP/FTPS, no HTTP/2, proxy must be plain-HTTP; no metalink v3.
 - Torrents need the `essaim` binary (`--engine`, `$RAFALE_ESSAIM`, or PATH); a running torrent cannot be paused mid-flight.
 - aria2 RPC: no push notifications, no `changeGlobalOption`, speeds report `"0"`. Not yet tried against a real AriaNg.

@@ -19,6 +19,54 @@ func resolve_loc(base, loc) (u) { u = loc
 	if index(loc, "://") >= 0 { return u }
 	if has_prefix(loc, "/") { u = url_origin(base) + loc } else { u = "" } }
 
+// body_to_file streams a response body into part at off and returns (bytes written, err).
+// Content-Length bodies (every Range response, most GETs) are read straight from the socket,
+// one arena { } per chunk, so memory stays flat: before this, every chunk lived until the
+// goroutine ended (1 GiB download = ~5 GB RSS, OOM). Chunked/close-delimited bodies keep
+// the httpstream path. Bytes past Content-Length are never written.
+func body_to_file(h, part, off, rate, quiet, total, cap) (got, err) { got = 0
+	err = ""
+	thr0 := now_ms()
+	last := now_ms()
+	if h.st[0] == 2 && h.st[3] == 0 { rem := h.st[1]
+		if cap >= 0 && rem > cap { err = "long"  return got, err }
+		pre := h.buf[0]
+		if len(pre) > rem { pre = bytes_sub(pre, 0, rem) }
+		if len(pre) > 0 { if write_file_at(part, off, pre) < 0 { err = "write"  return got, err }
+			got = len(pre) }
+		h.buf[0] = bytes("")
+		rem = rem - got
+		h.st[1] = rem
+		for rem > 0 { n := 0
+			bad := 0
+			arena { c := bytes("")
+				if h.tls != 0 { c = tls_read_bytes(h.tls) } else { c = read_bytes(h.fd) }
+				n = len(c)
+				if n > rem { n = rem
+					c = bytes_sub(c, 0, rem) }
+				if n > 0 { if write_file_at(part, off + got, c) < 0 { bad = 1 } } }
+			if bad == 1 { err = "write"  return got, err }
+			if n == 0 { err = "eof"  return got, err }
+			got = got + n
+			rem = rem - n
+			h.st[1] = rem
+			throttle(thr0, got, rate)
+			if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
+					eprintln("rafale: " + str(off + got) + " / " + str(total) + " bytes") } } }
+		h.st[3] = 1
+		return got, err }
+	buf := bytes("")
+	chunk, more := hs_read_bin(h)
+	for more == 1 { buf = bytes_concat(buf, chunk)
+		if cap >= 0 && got + len(buf) > cap { err = "long"  return got, err }
+		throttle(thr0, got + len(buf), rate)
+		if len(buf) >= CHUNK_FLUSH { if write_file_at(part, off + got, buf) < 0 { err = "write"  return got, err }
+			got = got + len(buf)
+			buf = bytes("") }
+		chunk, more = hs_read_bin(h) }
+	if len(buf) > 0 { if write_file_at(part, off + got, buf) < 0 { err = "write"  return got, err }
+		got = got + len(buf) } }
+
 // cd_name extracts filename="x" from a Content-Disposition value, reduced to one safe segment.
 func cd_name(v) (n) { n = ""
 	i := index(v, "filename=\"")
@@ -118,26 +166,11 @@ func fetch_one(url, dest, maxredir, quiet, rate, net) (f) { part := dest + ".par
 		clen := parse_int(hs_header(h, "Content-Length"))
 		total := -1
 		if hs_header(h, "Content-Length") != "" { total = start + clen }
-		got := start
-		buf := bytes("")
-		last := now_ms()
-		chunk, more := hs_read_bin(h)
-		thr0 := now_ms()
-		for more == 1 {
-			buf = bytes_concat(buf, chunk)
-			throttle(thr0, got - start + len(buf), rate)
-			if len(buf) >= CHUNK_FLUSH {
-				if write_file_at(part, got, buf) < 0 { hs_close(h)  return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
-				got = got + len(buf)
-				buf = bytes("")
-			}
-			if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
-				eprintln("rafale: " + str(got + len(buf)) + " / " + str(total) + " bytes") } }
-			chunk, more = hs_read_bin(h)
-		}
+		if file_size(part) < 0 { write_file_bytes(part, bytes("")) }
+		n, berr := body_to_file(h, part, start, rate, quiet, total, 0 - 1)
 		hs_close(h)
-		if len(buf) > 0 { if write_file_at(part, got, buf) < 0 { return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
-			got = got + len(buf) }
+		if berr == "write" { return fetch_fail(EXIT_EXTERNAL, "write_failed", "cannot write " + part) }
+		got := start + n
 		if total >= 0 && got < total { return fetch_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
 		if got == 0 { if file_size(part) < 0 { write_file_bytes(part, bytes("")) } }
 		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: 1, conns: 1, verified: 0, name: cdname, kind: "http"}

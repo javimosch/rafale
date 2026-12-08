@@ -75,13 +75,13 @@ footer{border-top:1px solid var(--line);padding:28px 0 56px;color:var(--mut);fon
 <div>
 <h1>rafale</h1>
 <p class="lead">aria2 for agents: a download manager whose first user is a program, built in <a href="https://github.com/javimosch/machin">machin</a>.</p>
-<p class="actions"><a class="btn main" href="#try">Get v0.9.0</a><a class="btn" href="https://github.com/javimosch/rafale">Source on GitHub</a></p>
+<p class="actions"><a class="btn main" href="#try">Get v0.9.1</a><a class="btn" href="https://github.com/javimosch/rafale">Source on GitHub</a></p>
 </div>
 <img src="icon.svg" alt="rafale logo: a download arrow over a file cut into segments that fill out of order" width="184" height="184">
 </header>
 
-<div class="warn"><strong class="t">Young project: v0.9.0, one platform (linux/amd64).</strong><br>
-Throughput has <strong>not</strong> been benchmarked against aria2 or curl yet, and the aria2 RPC subset has not been tried with a real AriaNg. See <a href="#limits">the limits</a>.</div>
+<div class="warn"><strong class="t">Young project: v0.9.1, one platform (linux/amd64).</strong><br>
+One <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a> so far: within about 10% of aria2c on a ~1 Gbit link, on one machine. The aria2 RPC subset has not been tried with a real AriaNg. See <a href="#limits">the limits</a>.</div>
 
 <div class="term"><p>stdout is one JSON object; progress goes to stderr; the exit code is the error code</p>
 <pre>$ rafale get https://github.com/javimosch/rafale/releases/download/v0.9.0/rafale-linux-amd64 \
@@ -130,7 +130,7 @@ $ rafale daemon start &amp;&amp; rafale wait $id; echo $?
 
 <section id="limits">
 <h2>Limits</h2>
-<p>Throughput is unmeasured, so rafale makes no speed claim. Release binaries exist for linux/amd64 only. Torrents need the <code>essaim</code> binary and cannot be paused mid-flight. The aria2 RPC subset has no push notifications and always reports speeds as <code>"0"</code>. There is no SFTP, FTPS or HTTP/2, and the proxy must be plain HTTP. A poisoned mirror is only caught if you pass a checksum. <a href="https://github.com/javimosch/rafale#known-limits-honest-list">The full list</a>.</p>
+<p>Throughput has one <a href="https://github.com/javimosch/rafale/blob/master/docs/BENCHMARK.md">benchmark</a>: parity with aria2c on one fast link, not tested on slow or lossy ones. Release binaries exist for linux/amd64 only. Torrents need the <code>essaim</code> binary and cannot be paused mid-flight. The aria2 RPC subset has no push notifications and always reports speeds as <code>"0"</code>. There is no SFTP, FTPS or HTTP/2, and the proxy must be plain HTTP. A poisoned mirror is only caught if you pass a checksum. <a href="https://github.com/javimosch/rafale#known-limits-honest-list">The full list</a>.</p>
 </section>
 
 <section id="machin">
@@ -147,7 +147,7 @@ $ rafale daemon start &amp;&amp; rafale wait $id; echo $?
 <section id="try">
 <h2>Try it</h2>
 <p>Linux x86_64. The release binary is static and needs nothing else.</p>
-<pre>curl -fsSL -o rafale https://github.com/javimosch/rafale/releases/download/v0.9.0/rafale-linux-amd64
+<pre>curl -fsSL -o rafale https://github.com/javimosch/rafale/releases/download/v0.9.1/rafale-linux-amd64
 chmod +x rafale &amp;&amp; ./rafale install     <span class="c"># to ~/.local/bin</span>
 rafale guide                              <span class="c"># the manual, as JSON</span></pre>
 <p>From source, with <a href="https://github.com/javimosch/machin">machin</a> 0.151.0 or later and a C compiler: <code>git clone https://github.com/javimosch/rafale &amp;&amp; cd rafale &amp;&amp; ./build.sh</code>.</p>
