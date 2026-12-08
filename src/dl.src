@@ -3,7 +3,7 @@
 // State lives ON DISK: <dest>.part holds the bytes received so far, so its size IS
 // the resume offset. No journal to corrupt; kill -9 loses at most one buffer.
 
-type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string }
+type Fetch struct { ok int  status int  path string  bytes int  resumed int  final_url string  total int  sha string  ms int  code int  etype string  msg string  segments int  conns int  verified int }
 
 var CHUNK_FLUSH = 1048576
 var HASH_MEM_MAX = 268435456
@@ -49,7 +49,7 @@ func hash_file(path) (hex) { hex = ""
 	code, out, err := exec("sha256sum " + sq(path))
 	if code == 0 { hex = substr(out, 0, 64) } }
 
-func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg} }
+func fetch_fail(code, etype, msg) (f) { f = Fetch{ok: 0, status: 0, path: "", bytes: 0, resumed: 0, final_url: "", total: -1, sha: "", ms: 0, code: code, etype: etype, msg: msg, segments: 0, conns: 0, verified: 0} }
 
 func status_failure(st) (f) { f = fetch_fail(EXIT_EXTERNAL, "http_error", "server answered HTTP " + str(st))
 	if st == 404 { f = fetch_fail(EXIT_NOTFOUND, "not_found", "server answered HTTP 404") }
@@ -114,6 +114,21 @@ func fetch_one(url, dest, maxredir, quiet) (f) { part := dest + ".part"
 			got = got + len(buf) }
 		if total >= 0 && got < total { return fetch_fail(EXIT_NETWORK, "incomplete", "connection ended at " + str(got) + " of " + str(total) + " bytes; rerun to resume") }
 		if got == 0 { if file_size(part) < 0 { write_file_bytes(part, bytes("")) } }
-		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: ""}
+		f = Fetch{ok: 1, status: st, path: dest, bytes: got, resumed: resumed, final_url: cur, total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: 1, conns: 1, verified: 0}
 		return f
 	} }
+
+type Opts struct { urls []string  out string  want string  maxredir int  conns int  segsize int  retries int  quiet int  ctl string }
+
+// execute is the whole pipeline for one download: fetch, hash, verify, move into place.
+// It never exits: callers (one-shot get, the task runner) decide what to do with the result.
+func execute(o) (r) { if mkdir_p(dirname(o.out)) == 0 { return fetch_fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(o.out)) }
+	r = seg_download(o.urls, o.out, o.conns, o.segsize, o.retries, o.maxredir, o.quiet, o.ctl)
+	if r.ok == 0 { return r }
+	sha := hash_file(o.out + ".part")
+	if sha == "" { sha = "unavailable" }
+	if o.want != "" { if sha != o.want { remove(o.out + ".part")
+			return fetch_fail(EXIT_INTEGRITY, "checksum_mismatch", "sha256 is " + sha + ", wanted " + o.want + "; the partial file was deleted") } }
+	if mv(o.out + ".part", o.out) == 0 { return fetch_fail(EXIT_INTERNAL, "rename_failed", "cannot move " + o.out + ".part into place") }
+	r.sha = sha
+	if o.want != "" { r.verified = 1 } }

@@ -1,33 +1,29 @@
 // The command surface. One JSON object on stdout, context on stderr, semantic exit code.
 
-func cmd_get(a) { url := arg_at(a, 2)
-	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
-	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// are supported so far", []string{"rafale get https://..."}) }
-	want := to_lower(flag_val(a, "--sha256", ""))
+// opts_from parses the download flags shared by get and add.
+func opts_from(a, url) (o) { want := to_lower(flag_val(a, "--sha256", ""))
 	if want != "" { if len(want) != 64 || is_hex(want) == 0 { fail(EXIT_VALUE, "bad_checksum", "--sha256 must be 64 hex characters", []string{}) } }
-	dir := flag_val(a, "--dir", ".")
+	if has_prefix(url, "http://") == false && has_prefix(url, "https://") == false { fail(EXIT_VALUE, "unsupported_scheme", "only http:// and https:// are supported so far", []string{"rafale get https://..."}) }
 	out := flag_val(a, "--out", "")
-	if out == "" { out = dir + "/" + name_from_url(url) }
-	maxredir := parse_int(flag_val(a, "--max-redirects", "10"))
-	quiet := flag_on(a, "--quiet")
-	if mkdir_p(dirname(out)) == 0 { fail(EXIT_VALUE, "bad_dir", "cannot create " + dirname(out), []string{}) }
+	if out == "" { out = flag_val(a, "--dir", ".") + "/" + name_from_url(url) }
 	urls := []string{url}
 	for _, m := range flag_all(a, "--mirror") { urls = append(urls, m) }
 	conns := parse_int(flag_val(a, "-x", flag_val(a, "--connections", "4")))
 	if conns < 1 { fail(EXIT_VALUE, "bad_connections", "-x must be >= 1", []string{}) }
 	segsize := parse_size(flag_val(a, "--segment-size", "4M"), 4194304)
 	if segsize < 65536 { fail(EXIT_VALUE, "bad_segment_size", "--segment-size must be >= 64k", []string{}) }
-	retries := parse_int(flag_val(a, "--retries", "3"))
-	f := seg_download(urls, out, conns, segsize, retries, maxredir, quiet)
-	if f.ok == 0 { fail(f.code, f.etype, f.msg, []string{"rafale get " + url}) }
-	sha := hash_file(out + ".part")
-	if sha == "" { sha = "unavailable" }
-	if want != "" { if sha != want { remove(out + ".part")
-			fail(EXIT_INTEGRITY, "checksum_mismatch", "sha256 is " + sha + ", wanted " + want + "; the partial file was deleted", []string{"verify the source and the expected hash"}) } }
-	if mv(out + ".part", out) == 0 { fail(EXIT_INTERNAL, "rename_failed", "cannot move " + out + ".part into place", []string{}) }
-	verified := "false"
-	if want != "" { verified = "true" }
-	emit("{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(f.final_url) + "\",\"path\":\"" + jesc(out) + "\",\"bytes\":" + str(f.bytes) + ",\"resumed_from\":" + str(f.resumed) + ",\"status\":" + str(f.status) + ",\"segments\":" + str(g_segments) + ",\"connections\":" + str(g_conns) + ",\"sha256\":\"" + sha + "\",\"verified\":" + verified + ",\"ms\":" + str(f.ms) + "}") }
+	o = Opts{urls: urls, out: out, want: want, maxredir: parse_int(flag_val(a, "--max-redirects", "10")), conns: conns, segsize: segsize, retries: parse_int(flag_val(a, "--retries", "3")), quiet: flag_on(a, "--quiet"), ctl: ""} }
+
+func result_json(url, r) (j) { verified := "false"
+	if r.verified == 1 { verified = "true" }
+	j = "{\"url\":\"" + jesc(url) + "\",\"final_url\":\"" + jesc(r.final_url) + "\",\"path\":\"" + jesc(r.path) + "\",\"bytes\":" + str(r.bytes) + ",\"resumed_from\":" + str(r.resumed) + ",\"status\":" + str(r.status) + ",\"segments\":" + str(r.segments) + ",\"connections\":" + str(r.conns) + ",\"sha256\":\"" + r.sha + "\",\"verified\":" + verified + ",\"ms\":" + str(r.ms) + "}" }
+
+func cmd_get(a) { url := arg_at(a, 2)
+	if url == "" { fail(EXIT_ARGS, "missing_argument", "get needs a URL", []string{"rafale get https://example.com/file.bin --sha256 <hex>"}) }
+	o := opts_from(a, url)
+	r := execute(o)
+	if r.ok == 0 { fail(r.code, r.etype, r.msg, []string{"rafale get " + url}) }
+	emit(result_json(url, r)) }
 
 func main() { a := args()
 	cmd := arg_at(a, 1)
@@ -37,4 +33,14 @@ func main() { a := args()
 	if cmd == "guide" { cmd_guide(a) }
 	if cmd == "help-json" { cmd_help_json() }
 	if cmd == "get" { cmd_get(a) }
+	if cmd == "add" { cmd_add(a) }
+	if cmd == "ls" { cmd_ls(a) }
+	if cmd == "status" { cmd_status(a) }
+	if cmd == "events" { cmd_events(a) }
+	if cmd == "pause" { cmd_pause(a) }
+	if cmd == "resume" { cmd_resume(a) }
+	if cmd == "rm" { cmd_rm(a) }
+	if cmd == "exec" { cmd_exec(a) }
+	if cmd == "wait" { cmd_wait(a) }
+	if cmd == "run" { cmd_run(a) }
 	fail(EXIT_ARGS, "unknown_command", "no such command: " + cmd, []string{"rafale help-json", "rafale guide"}) }

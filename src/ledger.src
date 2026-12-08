@@ -1,0 +1,170 @@
+// M2: the task ledger. A task is a JSON record <home>/tasks/<id>.json, rewritten atomically
+// (tmp + mv). State machine: queued -> active -> done | failed, plus paused. The record is
+// the single source of truth; <id>.events is an append-only history; <id>.pause is the
+// control flag a running worker checks between segments.
+
+type Task struct { id string  urls []string  out string  state string  want string  maxredir int  conns int  segsize int  retries int  bytes int  total int  code int  etype string  msg string  created int  updated int  sha string  verified int  ms int  segments int  resumed int  final_url string }
+
+func home() (h) { h = env("RAFALE_HOME")
+	if h == "" { h = env("HOME") + "/.rafale" } }
+
+func tdir() (d) { d = home() + "/tasks"
+	mkdir_p(d) }
+
+func tpath(id) (p) { p = tdir() + "/" + id + ".json" }
+
+func new_id(url) (id) { id = substr(sha256(url + str(now_ms()) + to_hex(rand_bytes(4))), 0, 8) }
+
+func valid_id(id) (ok) { ok = 0
+	if len(id) == 8 { if is_hex(id) == 1 { ok = 1 } } }
+
+func save_task(t) { tmp := tpath(t.id) + ".tmp"
+	t.updated = now_ms()
+	write_file(tmp, json(t))
+	mv(tmp, tpath(t.id)) }
+
+func load_task(id) (t, ok) { t = Task{id: id}
+	ok = 0
+	if valid_id(id) == 0 { return }
+	if file_size(tpath(id)) <= 0 { return }
+	t = parse(read_file(tpath(id)), Task{})
+	ok = 1 }
+
+func need_task(a) (t) { id := arg_at(a, 2)
+	if id == "" { fail(EXIT_ARGS, "missing_argument", "this command needs a task id", []string{"rafale ls"}) }
+	t2, ok := load_task(id)
+	if ok == 0 { fail(EXIT_NOTFOUND, "no_such_task", "no task " + id, []string{"rafale ls"}) }
+	t = t2 }
+
+func event(id, kind, detail) { line := "{\"t\":" + str(now_ms()) + ",\"kind\":\"" + kind + "\",\"detail\":\"" + jesc(detail) + "\"}\n"
+	p := tdir() + "/" + id + ".events"
+	if file_size(p) < 0 { write_file(p, "") }
+	write_file_at(p, file_size(p), bytes(line)) }
+
+// progress derives bytes-so-far from what is on disk, so it is right even after a crash.
+func progress(t) (n) { n = t.bytes
+	if t.state == "done" { return n }
+	sf := t.out + ".rafale"
+	if file_size(sf) > 0 { lines := split(read_file(sf), "\n")
+		k := 0
+		i := 1
+		for i < len(lines) { if lines[i] != "" { k = k + 1 }  i = i + 1 }
+		n = k * t.segsize
+		if t.total > 0 { if n > t.total { n = t.total } }
+		return n }
+	if file_size(t.out + ".part") > 0 { n = file_size(t.out + ".part") } }
+
+func task_json(t) (j) { j = json(t) }
+
+func opts_of(t) (o) { o = Opts{urls: t.urls, out: t.out, want: t.want, maxredir: t.maxredir, conns: t.conns, segsize: t.segsize, retries: t.retries, quiet: 1, ctl: tdir() + "/" + t.id + ".pause"} }
+
+func cmd_add(a) { url := arg_at(a, 2)
+	if url == "" { fail(EXIT_ARGS, "missing_argument", "add needs a URL", []string{"rafale add https://example.com/f.bin --sha256 <hex>"}) }
+	o := opts_from(a, url)
+	id := new_id(url)
+	t := Task{id: id, urls: o.urls, out: o.out, state: "queued", want: o.want, maxredir: o.maxredir, conns: o.conns, segsize: o.segsize, retries: o.retries, bytes: 0, total: -1, code: 0, etype: "", msg: "", created: now_ms(), updated: now_ms(), sha: "", verified: 0, ms: 0, segments: 0, resumed: 0, final_url: ""}
+	save_task(t)
+	event(id, "state", "queued")
+	emit("{\"id\":\"" + id + "\",\"state\":\"queued\",\"out\":\"" + jesc(o.out) + "\"}") }
+
+func cmd_ls(a) { want := flag_val(a, "--state", "")
+	names := list_dir(tdir())
+	rows := []string{}
+	for _, n := range names { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
+			if ok == 1 { if want == "" || t.state == want { t.bytes = progress(t)
+					rows = append(rows, "{\"id\":\"" + t.id + "\",\"state\":\"" + t.state + "\",\"url\":\"" + jesc(t.urls[0]) + "\",\"out\":\"" + jesc(t.out) + "\",\"bytes\":" + str(t.bytes) + ",\"total\":" + str(t.total) + ",\"created\":" + str(t.created) + "}") } } } }
+	emit("{\"count\":" + str(len(rows)) + ",\"tasks\":[" + join(rows, ",") + "]}") }
+
+func cmd_status(a) { t := need_task(a)
+	t.bytes = progress(t)
+	emit(task_json(t)) }
+
+func cmd_events(a) { t := need_task(a)
+	p := tdir() + "/" + t.id + ".events"
+	lines := []string{}
+	if file_size(p) > 0 { for _, l := range split(read_file(p), "\n") { if l != "" { lines = append(lines, l) } } }
+	emit("{\"id\":\"" + t.id + "\",\"events\":[" + join(lines, ",") + "]}") }
+
+func cmd_pause(a) { t := need_task(a)
+	if t.state == "done" || t.state == "failed" { fail(EXIT_CONFLICT, "not_pausable", "task is " + t.state, []string{}) }
+	write_file(tdir() + "/" + t.id + ".pause", "1")
+	if t.state == "queued" { t.state = "paused"  save_task(t) }
+	event(t.id, "pause", "requested")
+	emit("{\"id\":\"" + t.id + "\",\"state\":\"" + t.state + "\"}") }
+
+func cmd_resume(a) { t := need_task(a)
+	if t.state != "paused" && t.state != "failed" { fail(EXIT_CONFLICT, "not_resumable", "task is " + t.state, []string{}) }
+	remove(tdir() + "/" + t.id + ".pause")
+	t.state = "queued"
+	t.code = 0
+	t.etype = ""
+	t.msg = ""
+	save_task(t)
+	event(t.id, "state", "queued")
+	emit("{\"id\":\"" + t.id + "\",\"state\":\"queued\"}") }
+
+func cmd_rm(a) { t := need_task(a)
+	if t.state == "active" { fail(EXIT_CONFLICT, "task_active", "pause it first: rafale pause " + t.id, []string{}) }
+	if flag_on(a, "--purge") == 1 { remove(t.out + ".part")
+		remove(t.out + ".rafale") }
+	remove(tpath(t.id))
+	remove(tdir() + "/" + t.id + ".events")
+	remove(tdir() + "/" + t.id + ".pause")
+	emit("{\"id\":\"" + t.id + "\",\"removed\":true}") }
+
+// exec runs ONE task to a terminal state in this process, recording as it goes.
+func cmd_exec(a) { t := need_task(a)
+	if t.state != "queued" { fail(EXIT_CONFLICT, "not_queued", "task is " + t.state, []string{}) }
+	remove(tdir() + "/" + t.id + ".pause")
+	t.state = "active"
+	save_task(t)
+	event(t.id, "state", "active")
+	r := execute(opts_of(t))
+	if r.ok == 1 { t.state = "done"
+		t.bytes = r.bytes
+		t.total = r.total
+		t.sha = r.sha
+		t.verified = r.verified
+		t.ms = r.ms
+		t.segments = r.segments
+		t.resumed = r.resumed
+		t.final_url = r.final_url }
+	if r.ok == 0 { t.state = "failed"
+		if r.etype == "paused" { t.state = "paused" }
+		t.code = r.code
+		t.etype = r.etype
+		t.msg = r.msg }
+	save_task(t)
+	event(t.id, "state", t.state)
+	t.bytes = progress(t)
+	emit(task_json(t)) }
+
+// wait blocks until the task is terminal and EXITS with its code: 0 done, else the failure's.
+func cmd_wait(a) { id := arg_at(a, 2)
+	t0 := now_ms()
+	limit := parse_int(flag_val(a, "--timeout", "0"))
+	for 1 == 1 { t := need_task(a)
+		if t.state == "done" { t.bytes = progress(t)  emit(task_json(t)) }
+		if t.state == "failed" { fail(t.code, t.etype, t.msg, []string{"rafale resume " + id}) }
+		if t.state == "paused" { fail(EXIT_CONFLICT, "paused", "task " + id + " is paused", []string{"rafale resume " + id}) }
+		if limit > 0 { if now_ms() - t0 > limit { fail(EXIT_EXTERNAL, "wait_timeout", "task " + id + " still " + t.state, []string{"rafale wait " + id}) } }
+		sleep(200) } }
+
+// run drains the queue: up to --max-active `rafale exec` children at once, until nothing is queued/active.
+func cmd_run(a) { maxa := parse_int(flag_val(a, "--max-active", "2"))
+	if maxa < 1 { maxa = 1 }
+	self := args()[0]
+	started := 0
+	for 1 == 1 { queued := []string{}
+		active := 0
+		for _, n := range list_dir(tdir()) { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
+				if ok == 1 { if t.state == "queued" { queued = append(queued, t.id) }
+					if t.state == "active" { active = active + 1 } } } }
+		if len(queued) == 0 && active == 0 { break }
+		k := 0
+		for k < len(queued) { if active < maxa { system("RAFALE_HOME=" + sq(home()) + " " + sq(self) + " exec " + queued[k] + " >/dev/null 2>&1 &")
+				started = started + 1
+				active = active + 1 }
+			k = k + 1 }
+		sleep(300) }
+	emit("{\"started\":" + str(started) + "}") }

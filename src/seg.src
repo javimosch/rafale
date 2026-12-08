@@ -8,8 +8,6 @@
 
 type Probe struct { ok int  total int  ranges int  final string  code int  etype string  msg string }
 
-var g_segments = 0
-var g_conns = 0
 
 func parse_size(s, dflt) (n) { n = dflt
 	if s == "" { return n }
@@ -75,9 +73,10 @@ func seg_fetch(url, part, a, b) (err) { err = ""
 		got = got + len(buf) }
 	if got != need { return "short " + str(got) + "/" + str(need) } }
 
-func seg_worker(mirrors, part, total, segsize, retries, work, res) { for 1 == 1 {
+func seg_worker(mirrors, part, total, segsize, retries, ctl, work, res) { for 1 == 1 {
 		idx := <-work
 		if idx < 0 { return }
+		if ctl != "" { if file_size(ctl) >= 0 { res <- str(idx) + "|2|paused"  continue } }
 		a := idx * segsize
 		b := a + segsize - 1
 		if b > total - 1 { b = total - 1 }
@@ -103,7 +102,7 @@ func load_state(sf, total, segsize, nseg) (done) { done = []int{}
 			if k >= 0 { if k < nseg { done[k] = 1 } } }
 		j = j + 1 } }
 
-func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet) (f) { t0 := now_ms()
+func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet, ctl) (f) { t0 := now_ms()
 	part := dest + ".part"
 	sf := dest + ".rafale"
 	mirrors := []string{}
@@ -118,8 +117,6 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet) (f) { t0
 			mirrors = append(mirrors, p.final) }
 		i = i + 1 }
 	if ranges == 0 || total < 0 || total <= segsize || conns <= 1 {
-		g_segments = 1
-		g_conns = 1
 		return fetch_one(mirrors[0], dest, maxredir, quiet) }
 	nseg := (total + segsize - 1) / segsize
 	done := load_state(sf, total, segsize, nseg)
@@ -133,13 +130,14 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet) (f) { t0
 	nw := conns
 	if nw > nseg { nw = nseg }
 	i = 0
-	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, work, res)  i = i + 1 }
+	for i < nw { go seg_worker(mirrors, part, total, segsize, retries, ctl, work, res)  i = i + 1 }
 	pending := 0
 	i = 0
 	for i < nseg { if done[i] == 0 { work <- i  pending = pending + 1 }  i = i + 1 }
 	i = 0
 	for i < nw { work <- 0 - 1  i = i + 1 }
 	failed := ""
+	paused := 0
 	fetched := resumed
 	last := now_ms()
 	r := 0
@@ -149,12 +147,12 @@ func seg_download(urls, dest, conns, segsize, retries, maxredir, quiet) (f) { t0
 			k := parse_int(parts[0])
 			write_file_at(sf, file_size(sf), bytes(str(k) + "\n")) }
 		if parts[1] == "0" { failed = "segment " + parts[0] + ": " + parts[2] }
+		if parts[1] == "2" { paused = 1 }
 		if quiet == 0 { if now_ms() - last >= 1000 { last = now_ms()
 			eprintln("rafale: " + str(fetched) + "/" + str(nseg) + " segments") } }
 		r = r + 1 }
+	if paused == 1 { return fetch_fail(EXIT_CONFLICT, "paused", "paused at " + str(fetched) + "/" + str(nseg) + " segments") }
 	if failed != "" { return fetch_fail(EXIT_NETWORK, "segment_failed", failed + "; rerun to resume (" + str(fetched) + "/" + str(nseg) + " segments done)") }
 	if file_size(part) != total { return fetch_fail(EXIT_INTERNAL, "size_mismatch", "assembled " + str(file_size(part)) + " bytes, expected " + str(total)) }
 	remove(sf)
-	g_segments = nseg
-	g_conns = nw
-	f = Fetch{ok: 1, status: 206, path: dest, bytes: total, resumed: resumed * segsize, final_url: mirrors[0], total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: ""} }
+	f = Fetch{ok: 1, status: 206, path: dest, bytes: total, resumed: resumed * segsize, final_url: mirrors[0], total: total, sha: "", ms: now_ms() - t0, code: 0, etype: "", msg: "", segments: nseg, conns: nw, verified: 0} }

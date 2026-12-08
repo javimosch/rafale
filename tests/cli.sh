@@ -53,4 +53,23 @@ ck "segment resume exit" $rc 0
 ck "segment resume skipped done" "$(echo "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["resumed_from"] > 0)')" True
 ck "segment resume hash" "$(sha256sum $W/k.bin | cut -c1-64)" $SHA
 $R get $U/f.bin --out $W/x1.bin -x 1 --quiet >/dev/null 2>&1; ck "-x 1 single stream" "$(stat -c%s $W/x1.bin)" 3000000
+# ---- M2: ledger ----
+export RAFALE_HOME=$W/home
+id=$($R add $U/f.bin --out $W/L.bin -x 3 --segment-size 1m --sha256 $SHA | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+ck "add returns id" "${#id}" 8
+ck "ls sees queued" "$($R ls --state queued | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["count"])')" 1
+$R run --max-active 1 >/dev/null; ck "run exit" $? 0
+$R wait $id --timeout 20000 >/dev/null; ck "wait done -> 0" $? 0
+ck "task verified" "$($R status $id | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["state"],d["verified"])')" "done 1"
+ck "ledger file hash" "$(sha256sum $W/L.bin | cut -c1-64)" $SHA
+ck "events recorded" "$($R events $id | python3 -c 'import sys,json;print([e["detail"] for e in json.load(sys.stdin)["data"]["events"]])')" "['queued', 'active', 'done']"
+id2=$($R add $U/nope --out $W/N.bin --quiet | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+$R run >/dev/null; $R wait $id2 --timeout 20000 >/dev/null 2>&1; ck "wait failed -> 92" $? 92
+$R rm $id --purge >/dev/null; ck "rm" "$($R ls | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["count"])')" 1
+$R pause $id2 >/dev/null 2>&1; ck "pause terminal -> 95" $? 95
+$R status ffffffff >/dev/null 2>&1; ck "unknown task -> 92" $? 92
+id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+$R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
+$R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
+unset RAFALE_HOME
 exit $fail
