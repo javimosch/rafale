@@ -1,0 +1,244 @@
+// M9: aria2 JSON-RPC compatibility, so AriaNg-style front ends and aria2 client libraries can
+// drive rafale. HTTP POST /jsonrpc and WebSocket /jsonrpc. A pragmatic subset (listed by
+// system.listMethods); anything else gets a JSON-RPC error, never a fake success.
+//
+// Deliberately NOT done: server push notifications (aria2.onDownloadComplete...), changeGlobalOption,
+// per-download options, speeds (always "0"). CORS is closed unless serve --rpc-allow-origin names
+// an origin: a wildcard on a loopback daemon would let any web page queue downloads.
+
+func gid_of(id) (g) { g = id + "00000000" }
+func id_of(gid) (id) { id = substr(gid, 0, 8) }
+
+func jq(s) (q) { q = "\"" + jesc(s) + "\"" }
+
+func aria_status_name(s) (n) { n = "waiting"
+	if s == "active" { n = "active" }
+	if s == "paused" { n = "paused" }
+	if s == "done" { n = "complete" }
+	if s == "failed" { n = "error" } }
+
+func aria_error_code(c) (e) { e = 1
+	if c == 92 { e = 3 }
+	if c == 100 { e = 6 }
+	if c == 105 { e = 2 }
+	if c == 90 { e = 24 }
+	if c == 93 { e = 32 } }
+
+func task_dir(t) (d) { d = dirname(t.out)
+	if t.kind == "torrent" { d = t.out } }
+
+func aria_files(t) (j) { uris := []string{}
+	for _, u := range t.urls { uris = append(uris, "{\"uri\":" + jq(u) + ",\"status\":\"used\"}") }
+	done := t.bytes
+	j = "[{\"index\":\"1\",\"path\":" + jq(t.out) + ",\"length\":\"" + str(t.total) + "\",\"completedLength\":\"" + str(done) + "\",\"selected\":\"true\",\"uris\":[" + join(uris, ",") + "]}]" }
+
+// aria_pairs is the full status as parallel key/value lists, so tellStatus can filter by key.
+func aria_pairs(t) (ks, vs) { ks = []string{}
+	vs = []string{}
+	t.bytes = progress(t)
+	tl := t.total
+	if tl < 0 { tl = 0 }
+	ks = append(ks, "gid")  vs = append(vs, jq(gid_of(t.id)))
+	ks = append(ks, "status")  vs = append(vs, jq(aria_status_name(t.state)))
+	ks = append(ks, "totalLength")  vs = append(vs, jq(str(tl)))
+	ks = append(ks, "completedLength")  vs = append(vs, jq(str(t.bytes)))
+	ks = append(ks, "uploadLength")  vs = append(vs, "\"0\"")
+	ks = append(ks, "downloadSpeed")  vs = append(vs, "\"0\"")
+	ks = append(ks, "uploadSpeed")  vs = append(vs, "\"0\"")
+	ks = append(ks, "connections")  vs = append(vs, jq(str(t.conns)))
+	ks = append(ks, "dir")  vs = append(vs, jq(task_dir(t)))
+	ks = append(ks, "files")  vs = append(vs, aria_files(t))
+	if t.state == "failed" { ks = append(ks, "errorCode")  vs = append(vs, jq(str(aria_error_code(t.code))))
+		ks = append(ks, "errorMessage")  vs = append(vs, jq(t.msg)) }
+	if t.kind == "torrent" { ks = append(ks, "infoHash")  vs = append(vs, jq(t.sha)) } }
+
+func aria_status_json(t, want) (j) { ks, vs := aria_pairs(t)
+	parts := []string{}
+	i := 0
+	for i < len(ks) { keep := len(want) == 0
+		for _, w := range want { if w == ks[i] { keep = true } }
+		if keep { parts = append(parts, "\"" + ks[i] + "\":" + vs[i]) }
+		i = i + 1 }
+	j = "{" + join(parts, ",") + "}" }
+
+func all_tasks() (ts) { ts = []Task{}
+	for _, n := range list_dir(tdir()) { if substr(n, len(n) - 5, len(n)) == ".json" { t, ok := load_task(substr(n, 0, len(n) - 5))
+			if ok == 1 { ts = append(ts, t) } } }
+	// stable order: oldest first
+	cnt := len(ts)
+	a := 0
+	for a < cnt { m := a
+		b := a + 1
+		for b < cnt { if ts[b].created < ts[m].created { m = b }  b = b + 1 }
+		if m != a { tmp := ts[a]
+			ts[a] = ts[m]
+			ts[m] = tmp }
+		a = a + 1 } }
+
+func rpc_err(id, code, msg) (r) { r = "{\"id\":" + id + ",\"jsonrpc\":\"2.0\",\"error\":{\"code\":" + str(code) + ",\"message\":" + jq(msg) + "}}" }
+func rpc_ok(id, result) (r) { r = "{\"id\":" + id + ",\"jsonrpc\":\"2.0\",\"result\":" + result + "}" }
+
+// param reads params[i] raw; sparam as an unquoted string.
+func prm(body, i) (v) { raw, e := json_get(body, ".params[" + str(i) + "]")
+	v = raw
+	if e != "" { v = "" } }
+
+func sprm(body, i) (s) { s = prm(body, i)
+	if len(s) >= 2 { if substr(s, 0, 1) == "\"" { s = substr(s, 1, len(s) - 1) } } }
+
+func opt(body, i, key) (s) { s = ""
+	raw, e := json_get(body, ".params[" + str(i) + "]." + key)
+	if e != "" { return s }
+	s = raw
+	if len(s) >= 2 { if substr(s, 0, 1) == "\"" { s = substr(s, 1, len(s) - 1) } } }
+
+func keys_of(body, i) (ks) { ks = []string{}
+	raw := prm(body, i)
+	if raw != "" { if has_prefix(raw, "[") { ks = parse(raw, []string{}) } } }
+
+func rpc_add(body, o, off, kind) (res, err) { res = ""
+	err = ""
+	uris := []string{}
+	if kind == "uri" { uris = parse(prm(body, off), []string{}) }
+	if len(uris) == 0 { err = "no URI"  return res, err }
+	for _, u := range uris { if has_prefix(u, "http://") == false && has_prefix(u, "https://") == false && has_prefix(u, "ftp://") == false && torrent_src(u) == false { err = "unsupported URI scheme"  return res, err } }
+	dir := opt(body, off + 1, "dir")
+	if dir == "" { dir = "." }
+	out := opt(body, off + 1, "out")
+	if out == "" { out = dir + "/" + name_from_url(uris[0]) } else { out = dir + "/" + safe_name(out) }
+	conns := parse_int(opt(body, off + 1, "split"))
+	if conns < 1 { conns = parse_int(opt(body, off + 1, "max-connection-per-server")) }
+	if conns < 1 { conns = 4 }
+	if conns > 16 { conns = 16 }
+	want := ""
+	algo := ""
+	ck := opt(body, off + 1, "checksum")
+	eq := index(ck, "=")
+	if eq > 0 { algo = norm_algo(substr(ck, 0, eq))
+		want = to_lower(substr(ck, eq + 1, len(ck))) }
+	hdrs := []string{}
+	secret := []string{}
+	hraw := prm(body, off + 1)
+	hl, he := json_get(hraw, ".header")
+	if he == "" { for _, h := range parse(hl, []string{}) { if header_ok(h) { if is_secret_name(substr(h, 0, index(h, ":"))) { secret = append(secret, h) } else { hdrs = append(hdrs, h) } } } }
+	ua := opt(body, off + 1, "user-agent")
+	if ua != "" { hdrs = append(hdrs, "User-Agent: " + ua) }
+	lim := parse_size(opt(body, off + 1, "max-download-limit"), 0)
+	op := Opts{urls: uris, out: out, want: want, maxredir: 10, conns: conns, segsize: 4194304, retries: 3, quiet: 1, ctl: "", limit: lim, algo: algo, autoname: 0, kind: "http", extra: "", engine: "", net: Net{plain: hdrs, secret: secret, authhost: url_host(uris[0]), proxy: ""}}
+	if torrent_src(uris[0]) { op.kind = "torrent"
+		op.out = dir }
+	res = enqueue(op) }
+
+// rpc_method returns the result JSON, or sets err.
+func rpc_method(m, body, off) (res, err) { res = "null"
+	err = ""
+	if m == "aria2.getVersion" { return "{\"version\":\"rafale-" + VERSION + "\",\"enabledFeatures\":[\"BitTorrent\",\"HTTPS\",\"Metalink\"]}", err }
+	if m == "aria2.addUri" { id, e := rpc_add(body, Opts{}, off, "uri")
+		if e != "" { return "null", e }
+		return jq(gid_of(id)), err }
+	if m == "aria2.getGlobalStat" { na := 0
+		nw := 0
+		ns := 0
+		for _, t := range all_tasks() { if t.state == "active" { na = na + 1 }
+			if t.state == "queued" || t.state == "paused" { nw = nw + 1 }
+			if t.state == "done" || t.state == "failed" { ns = ns + 1 } }
+		return "{\"downloadSpeed\":\"0\",\"uploadSpeed\":\"0\",\"numActive\":\"" + str(na) + "\",\"numWaiting\":\"" + str(nw) + "\",\"numStopped\":\"" + str(ns) + "\",\"numStoppedTotal\":\"" + str(ns) + "\"}", err }
+	if m == "aria2.tellActive" || m == "aria2.tellWaiting" || m == "aria2.tellStopped" { rows := []string{}
+		offs := 0
+		num := 1000000
+		ki := off
+		if m != "aria2.tellActive" { offs = parse_int(sprm(body, off))
+			num = parse_int(sprm(body, off + 1))
+			ki = off + 2 }
+		want := keys_of(body, ki)
+		k := 0
+		for _, t := range all_tasks() { hit := false
+			if m == "aria2.tellActive" && t.state == "active" { hit = true }
+			if m == "aria2.tellWaiting" && (t.state == "queued" || t.state == "paused") { hit = true }
+			if m == "aria2.tellStopped" && (t.state == "done" || t.state == "failed") { hit = true }
+			if hit { if k >= offs && len(rows) < num { rows = append(rows, aria_status_json(t, want)) }
+				k = k + 1 } }
+		return "[" + join(rows, ",") + "]", err }
+	// everything below addresses one download by gid
+	gid := sprm(body, off)
+	t, ok := load_task(id_of(gid))
+	if m == "aria2.tellStatus" || m == "aria2.getFiles" || m == "aria2.getUris" || m == "aria2.pause" || m == "aria2.forcePause" || m == "aria2.unpause" || m == "aria2.remove" || m == "aria2.forceRemove" || m == "aria2.removeDownloadResult" {
+		if ok == 0 { return "null", "GID " + gid + " is not found" }
+		if m == "aria2.tellStatus" { return aria_status_json(t, keys_of(body, off + 1)), err }
+		if m == "aria2.getFiles" { t.bytes = progress(t)
+			return aria_files(t), err }
+		if m == "aria2.getUris" { us := []string{}
+			for _, u := range t.urls { us = append(us, "{\"uri\":" + jq(u) + ",\"status\":\"used\"}") }
+			return "[" + join(us, ",") + "]", err }
+		if m == "aria2.pause" || m == "aria2.forcePause" { if t.state == "done" || t.state == "failed" { return "null", "GID " + gid + " cannot be paused now" }
+			write_file(tdir() + "/" + t.id + ".pause", "1")
+			if t.state == "queued" { t.state = "paused"  save_task(t) }
+			return jq(gid), err }
+		if m == "aria2.unpause" { if t.state != "paused" { return "null", "GID " + gid + " cannot be unpaused now" }
+			remove(tdir() + "/" + t.id + ".pause")
+			t.state = "queued"
+			t.code = 0
+			save_task(t)
+			return jq(gid), err }
+		if m == "aria2.remove" || m == "aria2.forceRemove" { if t.state == "active" { write_file(tdir() + "/" + t.id + ".pause", "1") }
+			remove(tpath(t.id))
+			remove(tdir() + "/" + t.id + ".events")
+			return jq(gid), err }
+		if m == "aria2.removeDownloadResult" { if t.state != "done" && t.state != "failed" { return "null", "GID " + gid + " is not a stopped download" }
+			remove(tpath(t.id))
+			return "\"OK\"", err } }
+	if m == "aria2.purgeDownloadResult" { for _, x := range all_tasks() { if x.state == "done" || x.state == "failed" { remove(tpath(x.id)) } }
+		return "\"OK\"", err }
+	if m == "aria2.pauseAll" { for _, x := range all_tasks() { if x.state == "queued" { x.state = "paused"
+				save_task(x) }
+			if x.state == "active" { write_file(tdir() + "/" + x.id + ".pause", "1") } }
+		return "\"OK\"", err }
+	if m == "aria2.unpauseAll" { for _, x := range all_tasks() { if x.state == "paused" { remove(tdir() + "/" + x.id + ".pause")
+				x.state = "queued"
+				save_task(x) } }
+		return "\"OK\"", err }
+	if m == "aria2.getGlobalOption" { return "{\"max-concurrent-downloads\":\"3\",\"max-overall-download-limit\":\"0\",\"dir\":\".\"}", err }
+	err = "unsupported" }
+
+var RPC_METHODS = "aria2.addUri,aria2.remove,aria2.forceRemove,aria2.pause,aria2.forcePause,aria2.pauseAll,aria2.unpause,aria2.unpauseAll,aria2.tellStatus,aria2.tellActive,aria2.tellWaiting,aria2.tellStopped,aria2.getUris,aria2.getFiles,aria2.getGlobalStat,aria2.getGlobalOption,aria2.getVersion,aria2.removeDownloadResult,aria2.purgeDownloadResult,system.listMethods,system.multicall"
+
+// rpc_one handles one JSON-RPC request object.
+func rpc_one(body, token) (r) { idraw, ie := json_get(body, ".id")
+	if ie != "" { idraw = "null" }
+	m := ""
+	mraw, me := json_get(body, ".method")
+	if me != "" { return rpc_err(idraw, -32600, "Invalid Request") }
+	m = mraw
+	if len(m) >= 2 { m = substr(m, 1, len(m) - 1) }
+	off := 0
+	if token != "" { if sprm(body, 0) != "token:" + token { return rpc_err(idraw, 1, "Unauthorized") }
+		off = 1 }
+	if m == "system.listMethods" { ms := []string{}
+		for _, x := range split(RPC_METHODS, ",") { ms = append(ms, jq(x)) }
+		return rpc_ok(idraw, "[" + join(ms, ",") + "]") }
+	if m == "system.multicall" { outs := []string{}
+		calls := prm(body, off)
+		n := 0
+		for 1 == 1 { cm, ce := json_get(calls, "[" + str(n) + "].methodName")
+			if ce != "" { break }
+			cp, cpe := json_get(calls, "[" + str(n) + "].params")
+			if cpe != "" { cp = "[]" }
+			sub := "{\"id\":" + idraw + ",\"method\":" + cm + ",\"params\":" + cp + "}"
+			res, err := rpc_method(substr(cm, 1, len(cm) - 1), sub, 0)
+			if err != "" { outs = append(outs, "{\"code\":1,\"message\":" + jq(err) + "}") } else { outs = append(outs, "[" + res + "]") }
+			n = n + 1 }
+		return rpc_ok(idraw, "[" + join(outs, ",") + "]") }
+	res, err := rpc_method(m, body, off)
+	if err == "unsupported" { return rpc_err(idraw, -32601, "Method not found: " + m) }
+	if err != "" { return rpc_err(idraw, 1, err) }
+	r = rpc_ok(idraw, res) }
+
+func rpc_handle(body, token) (r) { b := trim(body)
+	if has_prefix(b, "[") { outs := []string{}
+		n := 0
+		for 1 == 1 { item, e := json_get(b, "[" + str(n) + "]")
+			if e != "" { break }
+			outs = append(outs, rpc_one(item, token))
+			n = n + 1 }
+		return "[" + join(outs, ",") + "]" }
+	r = rpc_one(b, token) }

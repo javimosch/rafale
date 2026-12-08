@@ -154,7 +154,7 @@ func cmd_exec(a) { t := need_task(a)
 		t.etype = r.etype
 		t.msg = r.msg }
 	t.pid = 0
-	save_task(t)
+	if file_size(tpath(t.id)) > 0 { save_task(t) }
 	event(t.id, "state", t.state)
 	t.bytes = progress(t)
 	emit(task_json(t)) }

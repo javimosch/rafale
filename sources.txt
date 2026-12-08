@@ -1,5 +1,6 @@
 framework/httpstream.src
 framework/machweb.src
+framework/ws.src
 src/output.src
 src/util.src
 src/rsopen.src
@@ -10,6 +11,7 @@ src/torrent.src
 src/meta4.src
 src/seg.src
 src/daemon.src
+src/rpc.src
 src/ledger.src
 src/selfcare.src
 src/guide.src

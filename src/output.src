@@ -21,7 +21,7 @@ var EXIT_EXTERNAL = 105
 var EXIT_INTERNAL = 110
 
 var g_verb = ""
-var VERSION = "0.6.0"
+var VERSION = "0.7.0"
 
 // eprint is the only way context reaches the user. Never println() a diagnostic.
 

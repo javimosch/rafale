@@ -73,6 +73,20 @@ id3=$($R add $U/f.bin --out $W/P.bin | python3 -c 'import sys,json;print(json.lo
 $R pause $id3 >/dev/null; ck "pause queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" paused
 $R resume $id3 >/dev/null; ck "resume queued" "$($R status $id3 | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["state"])')" queued
 unset RAFALE_HOME
+# ---- M9: aria2 JSON-RPC ----
+export RAFALE_HOME=$W/rhome; RP2=$((50000 + RANDOM % 9000))
+$R daemon start --port $RP2 >/dev/null; mkdir -p $W/rpcout
+python3 tests/rpctest.py $RP2 $U $W/rpcout $SHA > $W/rpc.out 2>&1; rrc=$?; cat $W/rpc.out
+ck "rpc suite" $rrc 0
+$R daemon stop --port $RP2 >/dev/null
+RAFALE_TOKEN=tok123 $R daemon start --port $RP2 >/dev/null; rm -rf $W/rpcout; mkdir -p $W/rpcout
+python3 tests/rpctest.py $RP2 $U $W/rpcout $SHA tok123 > $W/rpc2.out 2>&1; ck "rpc suite with token" $? 0; grep FAIL $W/rpc2.out
+$R daemon stop --port $RP2 >/dev/null
+$R daemon start --port $RP2 --rpc-allow-origin http://ariang.local >/dev/null
+ck "CORS only for the named origin" "$(curl -s -i -X POST -H 'Origin: http://ariang.local' -d '{"id":1,"method":"aria2.getVersion","params":[]}' http://127.0.0.1:$RP2/jsonrpc | grep -ci 'access-control-allow-origin: http://ariang.local')" 1
+ck "CORS refused for others" "$(curl -s -i -X POST -H 'Origin: http://evil.example' -d '{"id":1,"method":"aria2.getVersion","params":[]}' http://127.0.0.1:$RP2/jsonrpc | grep -ci 'access-control-allow-origin')" 0
+$R daemon stop --port $RP2 >/dev/null; unset RAFALE_HOME
+
 # ---- M8: self-care ----
 mkdir -p $W/rel; cp $R $W/rel/rafale-linux-amd64; printf '\0' >> $W/rel/rafale-linux-amd64   # a "newer" build: different bytes
 sha256sum $W/rel/rafale-linux-amd64 | cut -c1-64 > $W/rel/rafale-linux-amd64.sha256
